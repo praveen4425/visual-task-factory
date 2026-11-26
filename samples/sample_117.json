@@ -1,0 +1,113 @@
+{
+  "applicant_name": [
+    55,
+    237,
+    164,
+    254
+  ],
+  "category": [
+    55,
+    302,
+    127,
+    319
+  ],
+  "father_name": [
+    55,
+    367,
+    188,
+    384
+  ],
+  "account_holder_name": [
+    55,
+    432,
+    163,
+    449
+  ],
+  "date_of_application": [
+    525,
+    237,
+    630,
+    258
+  ],
+  "annual_income": [
+    525,
+    307,
+    601,
+    325
+  ],
+  "bank_name": [
+    525,
+    377,
+    702,
+    394
+  ],
+  "signature_box": [
+    70,
+    590,
+    310,
+    675
+  ],
+  "signature_present": true,
+  "checkboxes": {
+    "Bonafide Student Certificate": {
+      "box": [
+        510,
+        562,
+        528,
+        580
+      ],
+      "ticked": true,
+      "label_box": [
+        536,
+        560,
+        869,
+        577
+      ]
+    },
+    "Income Affidavit Enclosed": {
+      "box": [
+        510,
+        600,
+        528,
+        618
+      ],
+      "ticked": false,
+      "label_box": [
+        536,
+        598,
+        836,
+        616
+      ]
+    },
+    "Previous Year Marksheet": {
+      "box": [
+        510,
+        638,
+        528,
+        656
+      ],
+      "ticked": true,
+      "label_box": [
+        536,
+        636,
+        870,
+        656
+      ]
+    },
+    "Hostel Residence Proof": {
+      "box": [
+        510,
+        676,
+        528,
+        694
+      ],
+      "ticked": false,
+      "label_box": [
+        536,
+        674,
+        855,
+        692
+      ]
+    }
+  }
+}

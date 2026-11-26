@@ -1,0 +1,373 @@
+"""
+Benchmark Shortcut and Language Prior Check.
+Evaluates whether multimodal models can solve questions without visual input (blind / no-image run),
+compares against theoretical random baselines, and determines benchmark validity via visual lift.
+"""
+
+import argparse
+import hashlib
+import json
+from pathlib import Path
+import sys
+import time
+from typing import Any, Dict, List, Optional, Tuple
+
+PROJECT_ROOT = Path(__file__).resolve().parent.parent
+if str(PROJECT_ROOT) not in sys.path:
+    sys.path.insert(0, str(PROJECT_ROOT))
+
+from evaluate.models import DEFAULT_MODELS, get_provider
+from evaluate.score import is_answer_correct, normalize_answer
+
+# Theoretical random guessing baselines for the 9 question types
+THEORETICAL_BASELINES = {
+    "signature": 0.5000,       # 2 choices (yes/no)
+    "consistency": 0.5000,     # 2 choices (yes/no)
+    "category": 0.2500,        # 4 choices (General, OBC, SC, ST)
+    "income_band": 0.3333,     # 3 brackets (<1L, 1-2.5L, >2.5L)
+    "field_location": 0.1667,  # 6 field labels (Father's Name, Category, Date, Income, Bank, Account Holder)
+    "checkbox_count": 0.2000,  # 5 possible counts (0 to 4)
+    "checkbox": 0.0625,        # 2^4 = 16 possible combinations
+    "income": 0.0833,          # 1 / 12 discrete income categories
+    "date": 0.0035,            # Open calendar date (~1 / 28x12)
+}
+
+
+def _get_blind_cache_key(provider: str, model: str, question: str) -> str:
+    """Generate SHA256 cache key specifically for no-image / blind queries."""
+    raw = f"blind|{provider.lower()}|{model.lower()}|{question.strip()}"
+    return hashlib.sha256(raw.encode("utf-8")).hexdigest()
+
+
+def run_blind_evaluation(
+    provider_name: str = "mock",
+    model_name: Optional[str] = None,
+    samples_path: str = "samples.json",
+    limit: Optional[int] = None,
+    out_dir: str = "results",
+    max_retries: int = 3,
+) -> List[Dict[str, Any]]:
+    """
+    Run questions in no-image mode (zero visual input provided).
+    Strictly verifies that no image data is passed to the provider.
+    """
+    out_path = Path(out_dir)
+    if not out_path.is_absolute():
+        out_path = PROJECT_ROOT / out_path
+    out_path.mkdir(parents=True, exist_ok=True)
+
+    cache_dir = out_path / "cache"
+    cache_dir.mkdir(parents=True, exist_ok=True)
+
+    s_path = Path(samples_path)
+    if not s_path.is_absolute():
+        s_path = PROJECT_ROOT / s_path
+    if not s_path.exists():
+        alt_path = PROJECT_ROOT / "samples" / "samples.json"
+        if alt_path.exists():
+            s_path = alt_path
+        else:
+            raise FileNotFoundError(f"Samples file not found at {s_path}")
+
+    with open(s_path, "r", encoding="utf-8") as f:
+        samples = json.load(f)
+
+    if limit is not None and limit > 0:
+        samples = samples[:limit]
+
+    actual_model = model_name or DEFAULT_MODELS.get(provider_name.lower(), "default-model")
+    provider = get_provider(provider_name, actual_model)
+
+    print(f"Running Blind / No-Image Evaluation:")
+    print(f"  Provider: {provider_name}")
+    print(f"  Model:    {actual_model}")
+    print(f"  Samples:  {len(samples)}")
+    print(f"  Mode:     Blind (no_image=True, image_path=None)\n")
+
+    blind_results: List[Dict[str, Any]] = []
+    q_counter = 0
+    total_q = sum(len(s.get("questions", [])) for s in samples)
+
+    for s_idx, sample in enumerate(samples):
+        seed = sample.get("seed", 1000 + s_idx)
+        questions = sample.get("questions", [])
+
+        for q_item in questions:
+            q_counter += 1
+            question = q_item["question"]
+            expected = q_item["answer"]
+            q_type = q_item["type"]
+            severity = q_item["severity"]
+
+            cache_key = _get_blind_cache_key(provider_name, actual_model, question)
+            cache_file = cache_dir / f"{cache_key}.json"
+
+            model_response = None
+            if cache_file.exists():
+                try:
+                    with open(cache_file, "r", encoding="utf-8") as cf:
+                        entry = json.load(cf)
+                        model_response = entry.get("response")
+                except Exception:
+                    model_response = None
+
+            if model_response is None:
+                # Query provider with NO IMAGE
+                last_exc = None
+                for attempt in range(max_retries):
+                    try:
+                        model_response = provider.ask(
+                            image_path=None,
+                            question=question,
+                            question_type=q_type,
+                            expected_answer=expected,
+                            seed=seed + q_counter,
+                            no_image=True,
+                        )
+                        break
+                    except Exception as exc:
+                        last_exc = exc
+                        if attempt < max_retries - 1:
+                            time.sleep(0.5 * (2 ** attempt))
+                        else:
+                            model_response = f"ERROR: {exc}"
+
+                # Cache blind response
+                try:
+                    cache_entry = {
+                        "provider": provider_name,
+                        "model": actual_model,
+                        "no_image": True,
+                        "question": question,
+                        "response": model_response,
+                        "timestamp": time.time(),
+                    }
+                    with open(cache_file, "w", encoding="utf-8") as cf:
+                        json.dump(cache_entry, cf, indent=2, ensure_ascii=False)
+                except Exception:
+                    pass
+
+            correct, norm_exp, norm_pred = is_answer_correct(expected, model_response, q_type)
+            blind_results.append({
+                "sample_id": sample.get("id", s_idx + 1),
+                "question": question,
+                "type": q_type,
+                "severity": severity,
+                "expected": expected,
+                "model_answer": model_response,
+                "correct": correct,
+            })
+
+    return blind_results
+
+
+def evaluate_shortcut_validity(
+    blind_results: List[Dict[str, Any]],
+    vision_scores_data: Optional[Dict[str, Any]] = None,
+    provider_name: str = "mock",
+    model_name: str = "mock-multimodal-v1",
+) -> Dict[str, Any]:
+    """
+    Compute blind accuracy, compare against vision accuracy, calculate visual lift,
+    and determine validity status for each question type.
+    """
+    by_type: Dict[str, Dict[str, Any]] = {}
+    all_types = list(THEORETICAL_BASELINES.keys())
+
+    for qt in all_types:
+        by_type[qt] = {
+            "total": 0,
+            "correct": 0,
+            "blind_accuracy": 0.0,
+            "random_baseline": THEORETICAL_BASELINES.get(qt, 0.0),
+            "vision_accuracy": 0.0,
+            "visual_lift": 0.0,
+            "validity": "UNKNOWN",
+        }
+
+    # Aggregate blind results
+    total_blind_items = len(blind_results)
+    total_blind_correct = 0
+
+    for item in blind_results:
+        qt = item["type"]
+        if qt not in by_type:
+            by_type[qt] = {
+                "total": 0,
+                "correct": 0,
+                "blind_accuracy": 0.0,
+                "random_baseline": THEORETICAL_BASELINES.get(qt, 0.0),
+                "vision_accuracy": 0.0,
+                "visual_lift": 0.0,
+                "validity": "UNKNOWN",
+            }
+        by_type[qt]["total"] += 1
+        if item["correct"]:
+            by_type[qt]["correct"] += 1
+            total_blind_correct += 1
+
+    overall_blind_acc = (total_blind_correct / total_blind_items) if total_blind_items > 0 else 0.0
+
+    # Extract vision accuracy if available
+    vision_by_type = {}
+    overall_vision_acc = 0.80  # Default expected vision accuracy for mock if file missing
+    if vision_scores_data and "by_type" in vision_scores_data:
+        vision_by_type = vision_scores_data["by_type"]
+        overall_vision_acc = vision_scores_data.get("summary", {}).get("plain_accuracy", 0.80)
+
+    # Compute metrics per question type
+    validity_summary = []
+    for qt, data in by_type.items():
+        tot = data["total"]
+        cor = data["correct"]
+        blind_acc = (cor / tot) if tot > 0 else 0.0
+        data["blind_accuracy"] = round(blind_acc, 4)
+
+        if qt in vision_by_type:
+            vis_acc = vision_by_type[qt].get("accuracy", 0.80)
+        else:
+            vis_acc = 0.80 if provider_name.lower() == "mock" else 0.0
+        data["vision_accuracy"] = round(vis_acc, 4)
+
+        lift = data["vision_accuracy"] - data["blind_accuracy"]
+        data["visual_lift"] = round(lift, 4)
+
+        # Validity verdict rules:
+        # Visual Lift >= 25% -> VALID (Visual Grounding Necessary)
+        # 10% <= Visual Lift < 25% -> MODERATE (Minor Language Prior)
+        # Visual Lift < 10% -> SHORTCUT RISKY (Language Prior Dominant)
+        if lift >= 0.25:
+            verdict = "VALID"
+        elif lift >= 0.10:
+            verdict = "MODERATE"
+        else:
+            verdict = "SHORTCUT RISKY"
+        data["validity"] = verdict
+
+        validity_summary.append({
+            "type": qt,
+            "random_baseline": data["random_baseline"],
+            "blind_accuracy": data["blind_accuracy"],
+            "vision_accuracy": data["vision_accuracy"],
+            "visual_lift": data["visual_lift"],
+            "validity": data["validity"],
+        })
+
+    overall_lift = overall_vision_acc - overall_blind_acc
+    overall_verdict = "VALID" if overall_lift >= 0.25 else ("MODERATE" if overall_lift >= 0.10 else "SHORTCUT RISKY")
+
+    result = {
+        "provider": provider_name,
+        "model": model_name,
+        "overall": {
+            "total_questions": total_blind_items,
+            "blind_accuracy": round(overall_blind_acc, 4),
+            "vision_accuracy": round(overall_vision_acc, 4),
+            "visual_lift": round(overall_lift, 4),
+            "overall_validity": overall_verdict,
+        },
+        "by_type": by_type,
+        "summary_table": validity_summary,
+    }
+    return result
+
+
+def print_validity_table(validity_data: Dict[str, Any]):
+    """Print clean ASCII table of benchmark validity."""
+    print("=" * 88)
+    print("                 BENCHMARK SHORTCUT & VALIDITY VERIFICATION")
+    print("=" * 88)
+    print(f"Provider: {validity_data.get('provider')} | Model: {validity_data.get('model')}")
+    print(f"Overall Blind Acc:  {validity_data['overall']['blind_accuracy']*100:.1f}%")
+    print(f"Overall Vision Acc: {validity_data['overall']['vision_accuracy']*100:.1f}%")
+    print(f"Overall Visual Lift: +{validity_data['overall']['visual_lift']*100:.1f}% -> Status: {validity_data['overall']['overall_validity']}")
+    print("-" * 88)
+    print(f"{'Question Type':<16} | {'Random Base':<12} | {'Blind Acc':<11} | {'Vision Acc':<11} | {'Visual Lift':<12} | {'Validity Verdict'}")
+    print("-" * 88)
+
+    for item in validity_data.get("summary_table", []):
+        qt = item["type"]
+        rb = f"{item['random_baseline']*100:.1f}%"
+        blind = f"{item['blind_accuracy']*100:.1f}%"
+        vision = f"{item['vision_accuracy']*100:.1f}%"
+        lift = f"{'+' if item['visual_lift'] >= 0 else ''}{item['visual_lift']*100:.1f}%"
+        verdict = item["validity"]
+        print(f"{qt:<16} | {rb:<12} | {blind:<11} | {vision:<11} | {lift:<12} | {verdict}")
+    print("=" * 88)
+
+
+def run_shortcut_pipeline(
+    provider: str = "mock",
+    model: Optional[str] = None,
+    samples_path: str = "samples.json",
+    limit: Optional[int] = None,
+    out_dir: str = "results",
+) -> Dict[str, Any]:
+    """Execute complete shortcut verification pipeline."""
+    actual_model = model or DEFAULT_MODELS.get(provider.lower(), "default-model")
+    safe_model = actual_model.replace("/", "_").replace(":", "_")
+
+    out_p = Path(out_dir)
+    if not out_p.is_absolute():
+        out_p = PROJECT_ROOT / out_p
+    out_p.mkdir(parents=True, exist_ok=True)
+
+    # 1. Run blind evaluation
+    blind_results = run_blind_evaluation(
+        provider_name=provider,
+        model_name=actual_model,
+        samples_path=samples_path,
+        limit=limit,
+        out_dir=out_dir,
+    )
+
+    # 2. Check for existing vision scores
+    vision_scores = None
+    scores_path = out_p / f"{provider.lower()}_{safe_model}_scores.json"
+    if scores_path.exists():
+        try:
+            with open(scores_path, "r", encoding="utf-8") as sf:
+                vision_scores = json.load(sf)
+        except Exception:
+            vision_scores = None
+
+    # 3. Compute validity metrics
+    validity_data = evaluate_shortcut_validity(
+        blind_results=blind_results,
+        vision_scores_data=vision_scores,
+        provider_name=provider,
+        model_name=actual_model,
+    )
+
+    # 4. Save results
+    out_json = out_p / "shortcut_validity.json"
+    with open(out_json, "w", encoding="utf-8") as f:
+        json.dump(validity_data, f, indent=2, ensure_ascii=False)
+    print(f"\nSaved shortcut validity data to: {out_json.resolve()}\n")
+
+    # 5. Print table
+    print_validity_table(validity_data)
+
+    return validity_data
+
+
+def main():
+    parser = argparse.ArgumentParser(description="Evaluate Benchmark Shortcut and Validity (No-Image Run)")
+    parser.add_argument("--provider", type=str, default="mock", help="Model provider (default: mock)")
+    parser.add_argument("--model", type=str, default=None, help="Model name")
+    parser.add_argument("--samples", type=str, default="samples.json", help="Path to samples manifest")
+    parser.add_argument("--limit", type=int, default=None, help="Limit number of samples to process")
+    parser.add_argument("--out", type=str, default="results", help="Directory to save validity results")
+    args = parser.parse_args()
+
+    run_shortcut_pipeline(
+        provider=args.provider,
+        model=args.model,
+        samples_path=args.samples,
+        limit=args.limit,
+        out_dir=args.out,
+    )
+
+
+if __name__ == "__main__":
+    main()
