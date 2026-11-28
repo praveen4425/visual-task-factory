@@ -126,6 +126,8 @@ python main.py --n 120 --evaluate --shortcut-check --provider mock
 
 ## Run with Docker
 
+> Docker: tested on GitHub Actions (Linux) via `.github/workflows/docker.yml` (not tested on local Docker Desktop).
+
 Build the container image from the repository root (`D:\visual-task-factory`):
 
 ```powershell

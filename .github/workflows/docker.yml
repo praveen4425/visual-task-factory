@@ -1,0 +1,29 @@
+name: Docker Pipeline Check
+
+on:
+  push:
+    branches:
+      - main
+
+jobs:
+  docker-test:
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Build Docker image
+        run: docker build -t visual-task-factory .
+
+      - name: Run pipeline container
+        run: |
+          mkdir -p "${{ github.workspace }}/out"
+          docker run --rm -v "${{ github.workspace }}/out:/app/out" visual-task-factory
+
+      - name: Verify pipeline outputs exist
+        run: |
+          test -d "${{ github.workspace }}/out/samples"
+          test -f "${{ github.workspace }}/out/results/report.md"
+          test -f "${{ github.workspace }}/out/samples/samples.json"
+          ls -la "${{ github.workspace }}/out/samples" "${{ github.workspace }}/out/results"

@@ -682,9 +682,7 @@ _RENDERER = None
 def get_renderer() -> TextRenderer:
     global _RENDERER
     if _RENDERER is None:
-        font_path = Path("D:/visual-task-factory/assets/fonts/NotoSansDevanagari-VF.ttf")
-        if not font_path.exists():
-            font_path = Path(__file__).resolve().parent.parent / "assets" / "fonts" / "NotoSansDevanagari-VF.ttf"
+        font_path = Path(__file__).resolve().parent.parent / "assets" / "fonts" / "NotoSansDevanagari-VF.ttf"
         _RENDERER = TextRenderer(str(font_path))
     return _RENDERER
 
