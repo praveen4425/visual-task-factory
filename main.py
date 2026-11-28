@@ -149,13 +149,18 @@ def main():
     parser.add_argument("--results", type=str, default="results", help="Directory to save evaluation results")
     args = parser.parse_args()
 
-    out_path = Path(args.out)
-    if not out_path.is_absolute():
-        out_path = ROOT_DIR / out_path
+    docker_mount = Path("/app/out")
+    if args.out == "samples" and args.results == "results" and docker_mount.is_dir():
+        out_path = docker_mount / "samples"
+        results_path = docker_mount / "results"
+    else:
+        out_path = Path(args.out)
+        if not out_path.is_absolute():
+            out_path = ROOT_DIR / out_path
 
-    results_path = Path(args.results)
-    if not results_path.is_absolute():
-        results_path = ROOT_DIR / results_path
+        results_path = Path(args.results)
+        if not results_path.is_absolute():
+            results_path = ROOT_DIR / results_path
 
     run_full_pipeline(
         n=args.n,

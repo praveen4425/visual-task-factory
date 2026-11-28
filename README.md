@@ -124,6 +124,32 @@ python main.py --n 120 --evaluate --shortcut-check --provider mock
 
 ---
 
+## Run with Docker
+
+Build the container image from the repository root (`D:\visual-task-factory`):
+
+```powershell
+docker build -t visual-task-factory .
+```
+
+Run the full default pipeline (`--n 12 --evaluate --provider mock`) and save generated forms, scores, charts, and `report.md` into `out\` on your host:
+
+```powershell
+mkdir out
+docker run --rm -v "%cd%\out:/app/out" visual-task-factory
+```
+
+### Run with a Real API Key (Environment Variable Only)
+Pass your key at runtime via `-e GEMINI_API_KEY` (never write keys into `Dockerfile`, `.env` inside the image, or source files):
+
+```powershell
+# PowerShell: set key in current session only, then forward it into the container
+$env:GEMINI_API_KEY = "<your-api-key>"
+docker run --rm -e GEMINI_API_KEY -v "%cd%\out:/app/out" visual-task-factory python main.py --n 12 --evaluate --provider gemini --model gemini-3.5-flash
+```
+
+---
+
 ## Question Types & Visual Reasoning Tasks
 
 The benchmark evaluates 9 distinct question types across two difficulty tiers:

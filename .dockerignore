@@ -1,0 +1,9 @@
+venv/
+results/cache/
+__pycache__/
+*.pyc
+*.pyo
+.git/
+.env
+samples/
+samples.json

@@ -18,9 +18,9 @@ Evaluation and benchmarking of vision AI models on synthetic bilingual (Hindi + 
 
 Comparing vision-enabled model accuracy against blind / no-image questioning and random guessing baseline:
 
-- **Overall Blind Accuracy (No Image)**: 18.8%
+- **Overall Blind Accuracy (No Image)**: 17.7%
 - **Overall Vision Accuracy**: 81.7%
-- **Overall Visual Lift ($\Delta$)**: +62.9%
+- **Overall Visual Lift ($\Delta$)**: +64.0%
 - **Overall Benchmark Status**: **VALID**
 
 | Question Type | Random Baseline | Blind / No-Image Acc | Vision Acc | Visual Lift ($\Delta$) | Validity Verdict |
@@ -29,7 +29,7 @@ Comparing vision-enabled model accuracy against blind / no-image questioning and
 | **Consistency** | 50.0% | 35.8% | 81.7% | +45.8% | `VALID` |
 | **Category** | 25.0% | 32.5% | 79.2% | +46.7% | `VALID` |
 | **Income Band** | 33.3% | 22.5% | 83.3% | +60.8% | `VALID` |
-| **Field Location** | 33.3% | 33.3% | 80.8% | +47.5% | `VALID` |
+| **Field Location** | 16.7% | 23.3% | 80.8% | +57.5% | `VALID` |
 | **Checkbox Count** | 20.0% | 0.0% | 82.5% | +82.5% | `VALID` |
 | **Checkbox** | 6.2% | 13.3% | 88.3% | +75.0% | `VALID` |
 | **Income** | 8.3% | 8.3% | 82.5% | +74.2% | `VALID` |
@@ -88,7 +88,7 @@ Comparing vision-enabled model accuracy against blind / no-image questioning and
 | 4 | 4 | 1 | L3 | category | minor | `OBC` | `ST` |
 | 5 | 5 | 2 | L0 | signature | critical | `Yes` | `no` |
 | 6 | 5 | 2 | L0 | date | critical | `23/12/2026` | `2025-01-15` |
-| 7 | 5 | 2 | L0 | field_location | minor | `bottom-center` | `bottom-right` |
+| 7 | 5 | 2 | L0 | field_location | minor | `Date of Application` | `Account Holder Name` |
 | 8 | 6 | 3 | L1 | income | critical | `₹ 2,80,000` | `350000` |
 | 9 | 6 | 3 | L1 | income_band | critical | `Above 2.5 Lakh` | `Below 1 Lakh` |
 | 10 | 7 | 1 | L2 | date | critical | `11/11/2026` | `2025-01-15` |
