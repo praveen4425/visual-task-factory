@@ -16,7 +16,13 @@ PROJECT_ROOT = Path(__file__).resolve().parent.parent
 if str(PROJECT_ROOT) not in sys.path:
     sys.path.insert(0, str(PROJECT_ROOT))
 
-from evaluate.models import DEFAULT_MODELS, get_provider
+from evaluate.models import (
+    DEFAULT_MODELS,
+    expand_batch_answers,
+    get_provider,
+    parse_batch_json,
+)
+from evaluate.run_models import RateLimitStop, _execute_with_retry, _is_valid_response
 from evaluate.score import is_answer_correct, normalize_answer
 
 # Theoretical random guessing baselines for the 9 question types
@@ -33,9 +39,18 @@ THEORETICAL_BASELINES = {
 }
 
 
-def _get_blind_cache_key(provider: str, model: str, question: str) -> str:
+def _get_blind_cache_key(
+    provider: str,
+    model: str,
+    question: str = "",
+    batch: bool = False,
+    seed_tag: str = "",
+) -> str:
     """Generate SHA256 cache key specifically for no-image / blind queries."""
-    raw = f"blind|{provider.lower()}|{model.lower()}|{question.strip()}"
+    if batch:
+        raw = f"blind|{provider.lower()}|{model.lower()}|{seed_tag}|batch"
+    else:
+        raw = f"blind|{provider.lower()}|{model.lower()}|{question.strip()}"
     return hashlib.sha256(raw.encode("utf-8")).hexdigest()
 
 
@@ -45,11 +60,14 @@ def run_blind_evaluation(
     samples_path: str = "samples.json",
     limit: Optional[int] = None,
     out_dir: str = "results",
-    max_retries: int = 3,
+    max_retries: int = 5,
+    batch: bool = False,
+    delay: float = 2.0,
 ) -> List[Dict[str, Any]]:
     """
     Run questions in no-image mode (zero visual input provided).
     Strictly verifies that no image data is passed to the provider.
+    Supports --batch (one no-image JSON request per sample).
     """
     out_path = Path(out_dir)
     if not out_path.is_absolute():
@@ -82,16 +100,107 @@ def run_blind_evaluation(
     print(f"  Provider: {provider_name}")
     print(f"  Model:    {actual_model}")
     print(f"  Samples:  {len(samples)}")
-    print(f"  Mode:     Blind (no_image=True, image_path=None)\n")
+    print(f"  Mode:     Blind (no_image=True, image_path=None, batch={batch})\n")
 
     blind_results: List[Dict[str, Any]] = []
     q_counter = 0
-    total_q = sum(len(s.get("questions", [])) for s in samples)
+    inter_call_delay = 0.01 if provider_name.lower() == "mock" else max(0.0, float(delay))
+    completed_samples = 0
 
     for s_idx, sample in enumerate(samples):
         seed = sample.get("seed", 1000 + s_idx)
         questions = sample.get("questions", [])
 
+        if batch:
+            q_sig = hashlib.sha256(
+                json.dumps([q["question"] for q in questions], ensure_ascii=False).encode("utf-8")
+            ).hexdigest()[:16]
+            seed_tag = f"{q_sig}|{seed}" if provider_name.lower() == "mock" else q_sig
+            cache_key = _get_blind_cache_key(provider_name, actual_model, batch=True, seed_tag=seed_tag)
+            cache_file = cache_dir / f"{cache_key}.json"
+
+            parsed_dict = None
+            batch_raw_resp = None
+            if cache_file.exists():
+                try:
+                    with open(cache_file, "r", encoding="utf-8") as cf:
+                        entry = json.load(cf)
+                        candidate = entry.get("response")
+                    if _is_valid_response(candidate):
+                        parsed_candidate = parse_batch_json(candidate)
+                        if parsed_candidate is not None:
+                            batch_raw_resp = str(candidate).strip()
+                            parsed_dict = parsed_candidate
+                except Exception:
+                    parsed_dict = None
+
+            if parsed_dict is None:
+                q_seeds = [seed + q_counter + idx + 1 for idx in range(len(questions))]
+                try:
+                    batch_raw_resp, ok = _execute_with_retry(
+                        call_fn=lambda: provider.ask_batch(
+                            image_path=None,
+                            questions=questions,
+                            seed=seed,
+                            no_image=True,
+                            question_seeds=q_seeds,
+                        ),
+                        max_retries=max_retries,
+                        initial_delay=0.5,
+                        label=f"blind_sample_{sample.get('id', s_idx + 1):03d} batch",
+                    )
+                except RateLimitStop:
+                    print(
+                        f"\n[Rate-limit 429] Blind run stopping cleanly. "
+                        f"Samples completed: {completed_samples}/{len(samples)}. Resume later from cache.\n"
+                    )
+                    break
+
+                if ok:
+                    parsed_dict = parse_batch_json(batch_raw_resp)
+                    if parsed_dict is not None:
+                        try:
+                            cache_entry = {
+                                "provider": provider_name,
+                                "model": actual_model,
+                                "no_image": True,
+                                "batch": True,
+                                "response": batch_raw_resp,
+                                "timestamp": time.time(),
+                            }
+                            with open(cache_file, "w", encoding="utf-8") as cf:
+                                json.dump(cache_entry, cf, indent=2, ensure_ascii=False)
+                        except Exception:
+                            pass
+
+                if inter_call_delay > 0:
+                    time.sleep(inter_call_delay)
+
+            expanded = expand_batch_answers(parsed_dict, questions)
+            for q_item in questions:
+                q_counter += 1
+                qt = q_item["type"]
+                if parsed_dict is not None:
+                    ans = expanded[qt]
+                elif str(batch_raw_resp).startswith("ERROR:"):
+                    ans = str(batch_raw_resp)
+                else:
+                    ans = "ERROR: Malformed JSON batch response"
+
+                correct, _, _ = is_answer_correct(q_item["answer"], ans, qt)
+                blind_results.append({
+                    "sample_id": sample.get("id", s_idx + 1),
+                    "question": q_item["question"],
+                    "type": qt,
+                    "severity": q_item["severity"],
+                    "expected": q_item["answer"],
+                    "model_answer": ans,
+                    "correct": correct,
+                })
+            completed_samples += 1
+            continue
+
+        sample_had_429 = False
         for q_item in questions:
             q_counter += 1
             question = q_item["question"]
@@ -99,7 +208,7 @@ def run_blind_evaluation(
             q_type = q_item["type"]
             severity = q_item["severity"]
 
-            cache_key = _get_blind_cache_key(provider_name, actual_model, question)
+            cache_key = _get_blind_cache_key(provider_name, actual_model, question=question, batch=False)
             cache_file = cache_dir / f"{cache_key}.json"
 
             model_response = None
@@ -107,45 +216,53 @@ def run_blind_evaluation(
                 try:
                     with open(cache_file, "r", encoding="utf-8") as cf:
                         entry = json.load(cf)
-                        model_response = entry.get("response")
+                        candidate = entry.get("response")
+                    if _is_valid_response(candidate):
+                        model_response = str(candidate).strip()
                 except Exception:
                     model_response = None
 
             if model_response is None:
-                # Query provider with NO IMAGE
-                last_exc = None
-                for attempt in range(max_retries):
-                    try:
-                        model_response = provider.ask(
+                try:
+                    model_response, _ = _execute_with_retry(
+                        call_fn=lambda: provider.ask(
                             image_path=None,
                             question=question,
                             question_type=q_type,
                             expected_answer=expected,
                             seed=seed + q_counter,
                             no_image=True,
-                        )
-                        break
-                    except Exception as exc:
-                        last_exc = exc
-                        if attempt < max_retries - 1:
-                            time.sleep(0.5 * (2 ** attempt))
-                        else:
-                            model_response = f"ERROR: {exc}"
+                        ),
+                        max_retries=max_retries,
+                        initial_delay=0.5,
+                        label=f"blind:{question}",
+                    )
+                except RateLimitStop:
+                    sample_had_429 = True
+                    print(
+                        f"\n[Rate-limit 429] Blind run stopping cleanly. "
+                        f"Samples completed: {completed_samples}/{len(samples)}. Resume later from cache.\n"
+                    )
+                    break
 
-                # Cache blind response
-                try:
-                    cache_entry = {
-                        "provider": provider_name,
-                        "model": actual_model,
-                        "no_image": True,
-                        "question": question,
-                        "response": model_response,
-                        "timestamp": time.time(),
-                    }
-                    with open(cache_file, "w", encoding="utf-8") as cf:
-                        json.dump(cache_entry, cf, indent=2, ensure_ascii=False)
-                except Exception:
-                    pass
+                # Cache valid blind response only (never failed or empty)
+                if _is_valid_response(model_response):
+                    try:
+                        cache_entry = {
+                            "provider": provider_name,
+                            "model": actual_model,
+                            "no_image": True,
+                            "question": question,
+                            "response": model_response,
+                            "timestamp": time.time(),
+                        }
+                        with open(cache_file, "w", encoding="utf-8") as cf:
+                            json.dump(cache_entry, cf, indent=2, ensure_ascii=False)
+                    except Exception:
+                        pass
+
+                if inter_call_delay > 0:
+                    time.sleep(inter_call_delay)
 
             correct, norm_exp, norm_pred = is_answer_correct(expected, model_response, q_type)
             blind_results.append({
@@ -157,6 +274,10 @@ def run_blind_evaluation(
                 "model_answer": model_response,
                 "correct": correct,
             })
+
+        if sample_had_429:
+            break
+        completed_samples += 1
 
     return blind_results
 
@@ -302,6 +423,8 @@ def run_shortcut_pipeline(
     samples_path: str = "samples.json",
     limit: Optional[int] = None,
     out_dir: str = "results",
+    batch: bool = False,
+    delay: float = 2.0,
 ) -> Dict[str, Any]:
     """Execute complete shortcut verification pipeline."""
     actual_model = model or DEFAULT_MODELS.get(provider.lower(), "default-model")
@@ -319,6 +442,8 @@ def run_shortcut_pipeline(
         samples_path=samples_path,
         limit=limit,
         out_dir=out_dir,
+        batch=batch,
+        delay=delay,
     )
 
     # 2. Check for existing vision scores
@@ -358,6 +483,8 @@ def main():
     parser.add_argument("--samples", type=str, default="samples.json", help="Path to samples manifest")
     parser.add_argument("--limit", type=int, default=None, help="Limit number of samples to process")
     parser.add_argument("--out", type=str, default="results", help="Directory to save validity results")
+    parser.add_argument("--batch", action="store_true", help="Send all questions per sample in a single blind JSON request")
+    parser.add_argument("--delay", type=float, default=2.0, help="Delay in seconds between real API calls (default: 2.0)")
     args = parser.parse_args()
 
     run_shortcut_pipeline(
@@ -366,6 +493,8 @@ def main():
         samples_path=args.samples,
         limit=args.limit,
         out_dir=args.out,
+        batch=args.batch,
+        delay=args.delay,
     )
 
 

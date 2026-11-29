@@ -91,7 +91,11 @@ python evaluate/run_models.py --provider mock --samples samples.json --out resul
 
 # Real Multimodal Providers (e.g. Gemini, OpenAI, Anthropic):
 # Set environment key (e.g. $env:GEMINI_API_KEY="your-key")
-# python evaluate/run_models.py --provider gemini --model gemini-3.8-flash --samples samples.json --limit 10 --out results
+# Single-question mode (9 calls per form):
+# python evaluate/run_models.py --provider gemini --model gemini-3.5-flash --samples samples.json --limit 10 --out results
+
+# Batched mode (recommended for free-tier quota — 1 request per form returning JSON):
+python evaluate/run_models.py --provider gemini --model gemini-3.5-flash --samples samples.json --limit 10 --batch --delay 8 --out results
 ```
 
 ### Step 3: Score Model Outputs

@@ -14,6 +14,7 @@ import json
 import os
 from pathlib import Path
 import random
+import re
 import sys
 from typing import Any, Dict, List, Optional, Tuple
 import urllib.error
@@ -84,6 +85,9 @@ def _encode_image_base64(image_path: str) -> Tuple[str, str]:
     return data, mime
 
 
+UNANSWERED_VALUE = "UNANSWERED"
+
+
 def build_system_and_user_prompt(question: str, question_type: str = "") -> Tuple[str, str]:
     """Construct prompt with strict formatting instructions."""
     system_prompt = (
@@ -101,6 +105,91 @@ def build_system_and_user_prompt(question: str, question_type: str = "") -> Tupl
     return system_prompt, user_prompt
 
 
+def build_batch_prompt(questions: List[Dict[str, Any]]) -> Tuple[str, str]:
+    """Construct a single-request batch prompt asking for a JSON object {question_type: short_answer}."""
+    system_prompt = (
+        "You are an accurate visual document analysis assistant. "
+        "Answer ALL questions below in a single JSON object mapping each question_type key to its short answer. "
+        "Return ONLY valid JSON without markdown code fences or extra commentary."
+    )
+
+    lines = [
+        "Answer all questions below and output ONE JSON object with these exact keys and answer formats:"
+    ]
+    for idx, q_item in enumerate(questions, 1):
+        qt = q_item.get("type", f"q{idx}")
+        q_text = q_item.get("question", "")
+        fmt = PROMPT_FORMAT_HINTS.get(qt, "Provide a short direct answer only.")
+        lines.append(f'{idx}. Key "{qt}": {q_text} | Format: {fmt}')
+
+    lines.append("\nOutput format: {\"<question_type>\": \"<short_answer>\", ...}")
+    return system_prompt, "\n".join(lines)
+
+
+def parse_batch_json(raw_text: Any) -> Optional[Dict[str, Any]]:
+    """
+    Safely parse a batch JSON response, stripping optional markdown code fences.
+    Returns a lowercase-keyed non-empty dict, or None if empty/malformed/not a dict.
+    """
+    if raw_text is None:
+        return None
+    s = str(raw_text).strip()
+    if not s or s.startswith("ERROR:"):
+        return None
+
+    # Strip leading/trailing markdown code fences like ```json ... ``` or ``` ... ```
+    cleaned = re.sub(r"^```(?:json)?\s*", "", s, flags=re.IGNORECASE)
+    cleaned = re.sub(r"\s*```$", "", cleaned).strip()
+
+    parsed = None
+    try:
+        parsed = json.loads(cleaned)
+    except Exception:
+        # Fallback: extract outer JSON object if brief wrapper text is present
+        start = cleaned.find("{")
+        end = cleaned.rfind("}")
+        if start != -1 and end > start:
+            try:
+                parsed = json.loads(cleaned[start : end + 1])
+            except Exception:
+                return None
+
+    if not isinstance(parsed, dict) or len(parsed) == 0:
+        return None
+
+    return {str(k).strip().lower(): v for k, v in parsed.items()}
+
+
+def expand_batch_answers(
+    parsed_dict: Optional[Dict[str, Any]],
+    questions: List[Dict[str, Any]],
+) -> Dict[str, str]:
+    """
+    Expand a parsed batch JSON dict into one string answer per question_type.
+    Any missing, None, or empty key is marked UNANSWERED so it is never scored correct.
+    """
+    expanded: Dict[str, str] = {}
+    for q_item in questions:
+        qt = q_item["type"]
+        key = qt.strip().lower()
+        if not parsed_dict or key not in parsed_dict:
+            expanded[qt] = UNANSWERED_VALUE
+            continue
+
+        val = parsed_dict[key]
+        if val is None:
+            expanded[qt] = UNANSWERED_VALUE
+        elif isinstance(val, bool):
+            expanded[qt] = "yes" if val else "no"
+        elif isinstance(val, list):
+            joined = ", ".join(str(x).strip() for x in val if str(x).strip())
+            expanded[qt] = joined if joined else UNANSWERED_VALUE
+        else:
+            val_str = str(val).strip()
+            expanded[qt] = val_str if val_str else UNANSWERED_VALUE
+    return expanded
+
+
 class BaseModelProvider:
     """Abstract base provider for vision models."""
 
@@ -115,6 +204,16 @@ class BaseModelProvider:
         expected_answer: Optional[str] = None,
         seed: Optional[int] = None,
         no_image: bool = False,
+    ) -> str:
+        raise NotImplementedError
+
+    def ask_batch(
+        self,
+        image_path: Optional[str],
+        questions: List[Dict[str, Any]],
+        seed: Optional[int] = None,
+        no_image: bool = False,
+        question_seeds: Optional[List[int]] = None,
     ) -> str:
         raise NotImplementedError
 
@@ -161,6 +260,33 @@ class MockModelProvider(BaseModelProvider):
             return str(expected_answer)
 
         return self._generate_wrong_answer(question_type, expected_answer, rng)
+
+    def ask_batch(
+        self,
+        image_path: Optional[str],
+        questions: List[Dict[str, Any]],
+        seed: Optional[int] = None,
+        no_image: bool = False,
+        question_seeds: Optional[List[int]] = None,
+    ) -> str:
+        """Simulate a batched JSON response returning one answer per question_type."""
+        out: Dict[str, str] = {}
+        for idx, q_item in enumerate(questions):
+            q_seed = (
+                question_seeds[idx]
+                if question_seeds and idx < len(question_seeds)
+                else (seed + idx + 1 if seed is not None else None)
+            )
+            qt = q_item.get("type", "")
+            out[qt] = self.ask(
+                image_path=image_path,
+                question=q_item.get("question", ""),
+                question_type=qt,
+                expected_answer=q_item.get("answer"),
+                seed=q_seed,
+                no_image=no_image,
+            )
+        return json.dumps(out, ensure_ascii=False)
 
     def _generate_blind_guess(self, question_type: str, rng: random.Random) -> str:
         """Simulate chance-level guessing without image input."""
@@ -277,16 +403,14 @@ class GeminiModelProvider(BaseModelProvider):
             msg = msg.replace(self.api_key, "[MASKED]")
         return msg
 
-    def ask(
+    def _send_prompt(
         self,
         image_path: Optional[str],
-        question: str,
-        question_type: str = "",
-        expected_answer: Optional[str] = None,
-        seed: Optional[int] = None,
+        system_prompt: str,
+        user_prompt: str,
         no_image: bool = False,
+        max_tokens: int = 256,
     ) -> str:
-        system_prompt, user_prompt = build_system_and_user_prompt(question, question_type)
         parts: List[Dict[str, Any]] = [{"text": f"{system_prompt}\n\n{user_prompt}"}]
 
         if not no_image and image_path and str(image_path).strip():
@@ -308,7 +432,7 @@ class GeminiModelProvider(BaseModelProvider):
             ],
             "generationConfig": {
                 "temperature": 0.0,
-                "maxOutputTokens": 256,
+                "maxOutputTokens": max_tokens,
                 "thinkingConfig": {"thinkingBudget": 0},
             },
         }
@@ -351,6 +475,29 @@ class GeminiModelProvider(BaseModelProvider):
             raise RuntimeError(f"Empty response from Gemini: {data}")
         return answer
 
+    def ask(
+        self,
+        image_path: Optional[str],
+        question: str,
+        question_type: str = "",
+        expected_answer: Optional[str] = None,
+        seed: Optional[int] = None,
+        no_image: bool = False,
+    ) -> str:
+        system_prompt, user_prompt = build_system_and_user_prompt(question, question_type)
+        return self._send_prompt(image_path, system_prompt, user_prompt, no_image=no_image, max_tokens=256)
+
+    def ask_batch(
+        self,
+        image_path: Optional[str],
+        questions: List[Dict[str, Any]],
+        seed: Optional[int] = None,
+        no_image: bool = False,
+        question_seeds: Optional[List[int]] = None,
+    ) -> str:
+        system_prompt, user_prompt = build_batch_prompt(questions)
+        return self._send_prompt(image_path, system_prompt, user_prompt, no_image=no_image, max_tokens=512)
+
 
 class OpenAIModelProvider(BaseModelProvider):
     """OpenAI API Provider."""
@@ -364,17 +511,14 @@ class OpenAIModelProvider(BaseModelProvider):
                 "Set OPENAI_API_KEY to evaluate using OpenAI."
             )
 
-    def ask(
+    def _send_prompt(
         self,
         image_path: Optional[str],
-        question: str,
-        question_type: str = "",
-        expected_answer: Optional[str] = None,
-        seed: Optional[int] = None,
+        system_prompt: str,
+        user_prompt: str,
         no_image: bool = False,
+        max_tokens: int = 100,
     ) -> str:
-        system_prompt, user_prompt = build_system_and_user_prompt(question, question_type)
-
         user_content: List[Dict[str, Any]] = [{"type": "text", "text": user_prompt}]
         if not no_image and image_path and str(image_path).strip():
             b64_data, mime_type = _encode_image_base64(image_path)
@@ -387,7 +531,7 @@ class OpenAIModelProvider(BaseModelProvider):
         payload = {
             "model": self.model_name,
             "temperature": 0.0,
-            "max_tokens": 100,
+            "max_tokens": max_tokens,
             "messages": [
                 {"role": "system", "content": system_prompt},
                 {"role": "user", "content": user_content},
@@ -408,6 +552,29 @@ class OpenAIModelProvider(BaseModelProvider):
 
         return data["choices"][0]["message"]["content"].strip()
 
+    def ask(
+        self,
+        image_path: Optional[str],
+        question: str,
+        question_type: str = "",
+        expected_answer: Optional[str] = None,
+        seed: Optional[int] = None,
+        no_image: bool = False,
+    ) -> str:
+        system_prompt, user_prompt = build_system_and_user_prompt(question, question_type)
+        return self._send_prompt(image_path, system_prompt, user_prompt, no_image=no_image, max_tokens=100)
+
+    def ask_batch(
+        self,
+        image_path: Optional[str],
+        questions: List[Dict[str, Any]],
+        seed: Optional[int] = None,
+        no_image: bool = False,
+        question_seeds: Optional[List[int]] = None,
+    ) -> str:
+        system_prompt, user_prompt = build_batch_prompt(questions)
+        return self._send_prompt(image_path, system_prompt, user_prompt, no_image=no_image, max_tokens=512)
+
 
 class AnthropicModelProvider(BaseModelProvider):
     """Anthropic Claude API Provider."""
@@ -421,17 +588,14 @@ class AnthropicModelProvider(BaseModelProvider):
                 "Set ANTHROPIC_API_KEY to evaluate using Anthropic."
             )
 
-    def ask(
+    def _send_prompt(
         self,
         image_path: Optional[str],
-        question: str,
-        question_type: str = "",
-        expected_answer: Optional[str] = None,
-        seed: Optional[int] = None,
+        system_prompt: str,
+        user_prompt: str,
         no_image: bool = False,
+        max_tokens: int = 100,
     ) -> str:
-        system_prompt, user_prompt = build_system_and_user_prompt(question, question_type)
-
         user_content: List[Dict[str, Any]] = []
         if not no_image and image_path and str(image_path).strip():
             b64_data, mime_type = _encode_image_base64(image_path)
@@ -448,7 +612,7 @@ class AnthropicModelProvider(BaseModelProvider):
         url = "https://api.anthropic.com/v1/messages"
         payload = {
             "model": self.model_name,
-            "max_tokens": 100,
+            "max_tokens": max_tokens,
             "temperature": 0.0,
             "system": system_prompt,
             "messages": [{"role": "user", "content": user_content}],
@@ -468,6 +632,29 @@ class AnthropicModelProvider(BaseModelProvider):
             data = json.loads(resp.read().decode("utf-8"))
 
         return data["content"][0]["text"].strip()
+
+    def ask(
+        self,
+        image_path: Optional[str],
+        question: str,
+        question_type: str = "",
+        expected_answer: Optional[str] = None,
+        seed: Optional[int] = None,
+        no_image: bool = False,
+    ) -> str:
+        system_prompt, user_prompt = build_system_and_user_prompt(question, question_type)
+        return self._send_prompt(image_path, system_prompt, user_prompt, no_image=no_image, max_tokens=100)
+
+    def ask_batch(
+        self,
+        image_path: Optional[str],
+        questions: List[Dict[str, Any]],
+        seed: Optional[int] = None,
+        no_image: bool = False,
+        question_seeds: Optional[List[int]] = None,
+    ) -> str:
+        system_prompt, user_prompt = build_batch_prompt(questions)
+        return self._send_prompt(image_path, system_prompt, user_prompt, no_image=no_image, max_tokens=512)
 
 
 def get_provider(provider_name: str, model_name: Optional[str] = None) -> BaseModelProvider:

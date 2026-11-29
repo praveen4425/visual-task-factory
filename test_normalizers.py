@@ -395,9 +395,198 @@ def test_retry_cache_and_http400():
         rm.main()
         assert mock_run.call_args.kwargs.get("delay") == 2.0
     print("  [PASS] CLI --delay defaults to 2.0s\n")
+
+
+def test_batch_mode():
+    import json
+    import tempfile
+    from unittest.mock import patch
+
+    from evaluate.models import UNANSWERED_VALUE, expand_batch_answers, parse_batch_json
+    from evaluate.report import generate_markdown_report
+    from evaluate.run_models import run_evaluation
+    from evaluate.score import compute_scores, is_answer_correct
+    from evaluate.shortcut_check import run_blind_evaluation
+
+    print("=== 7. Testing Batch Mode (JSON Parsing, Missing Key, Malformed JSON, 429 Stop, Blind Batch) ===")
+
+    # 7a. Code-fenced JSON parsing & missing key -> UNANSWERED scored wrong (even vs expected "None")
+    fenced = '```json\n{"income": "180000", "signature": true}\n```'
+    parsed = parse_batch_json(fenced)
+    assert parsed == {"income": "180000", "signature": True}
+    assert parse_batch_json("not json at all") is None
+    assert parse_batch_json("{}") is None
+    assert parse_batch_json("") is None
+
+    qs = [
+        {"question": "Income?", "answer": "₹ 1,80,000", "type": "income", "severity": "critical"},
+        {"question": "Signature?", "answer": "Yes", "type": "signature", "severity": "critical"},
+        {"question": "Checkbox?", "answer": "None", "type": "checkbox", "severity": "critical"},
+    ]
+    expanded = expand_batch_answers(parsed, qs)
+    assert expanded["income"] == "180000"
+    assert expanded["signature"] == "yes"
+    assert expanded["checkbox"] == UNANSWERED_VALUE
+    cb_ok, _, _ = is_answer_correct("None", expanded["checkbox"], "checkbox")
+    assert not cb_ok, "Missing checkbox key must score wrong even when expected is 'None'"
+    print("  [PASS] Code-fenced JSON parsing, boolean conversion, and missing-key UNANSWERED guard")
+
+    # 7b. Fake model returning fenced JSON with missing key (sample 1) + malformed JSON (sample 2)
+    with tempfile.TemporaryDirectory() as tmp:
+        tmp_path = Path(tmp)
+        img1 = tmp_path / "s1.png"
+        img2 = tmp_path / "s2.png"
+        img1.write_bytes(b"png1")
+        img2.write_bytes(b"png2")
+
+        samples_file = tmp_path / "samples.json"
+        samples_file.write_text(
+            json.dumps([
+                {
+                    "id": 1,
+                    "seed": 1001,
+                    "layout_id": 1,
+                    "degradation_level": 0,
+                    "image_path": str(img1),
+                    "questions": [
+                        {"question": "Income?", "answer": "₹ 1,20,000", "type": "income", "severity": "critical"},
+                        {"question": "Date?", "answer": "12/03/2026", "type": "date", "severity": "critical"},
+                        {"question": "Category?", "answer": "OBC", "type": "category", "severity": "minor"},
+                    ],
+                },
+                {
+                    "id": 2,
+                    "seed": 1002,
+                    "layout_id": 2,
+                    "degradation_level": 1,
+                    "image_path": str(img2),
+                    "questions": [
+                        {"question": "Income?", "answer": "₹ 90,000", "type": "income", "severity": "critical"},
+                        {"question": "Category?", "answer": "SC", "type": "category", "severity": "minor"},
+                    ],
+                },
+            ]),
+            encoding="utf-8",
+        )
+        out_dir = tmp_path / "res"
+
+        class FakeBatchProvider:
+            def __init__(self):
+                self.calls = 0
+
+            def ask_batch(self, image_path, questions, seed=None, no_image=False, question_seeds=None):
+                self.calls += 1
+                if str(image_path).endswith("s1.png"):
+                    # Valid JSON with missing 'date' key
+                    return '```json\n{"income": "120000", "category": "OBC"}\n```'
+                # Malformed JSON on sample 2 -> must NOT be cached
+                return '{"income": "90000", malformed'
+
+        fake = FakeBatchProvider()
+        with patch("evaluate.run_models.get_provider", return_value=fake), \
+             patch("evaluate.run_models.time.sleep"):
+            raw_p = run_evaluation(
+                provider_name="gemini",
+                model_name="gemini-fake-batch",
+                samples_path=str(samples_file),
+                out_dir=str(out_dir),
+                batch=True,
+                delay=0.0,
+            )
+
+        assert fake.calls == 2, f"Expected 2 image batch calls, got {fake.calls}"
+        cache_files = list((out_dir / "cache").glob("*.json"))
+        assert len(cache_files) == 1, f"Only sample 1 should be cached (malformed JSON not cached), got {len(cache_files)}"
+
+        raw_rows = json.loads(raw_p.read_text(encoding="utf-8"))
+        assert len(raw_rows) == 5
+        s1_date = next(r for r in raw_rows if r["sample_id"] == 1 and r["type"] == "date")
+        assert s1_date["model_answer"] == UNANSWERED_VALUE
+        s2_inc = next(r for r in raw_rows if r["sample_id"] == 2 and r["type"] == "income")
+        assert str(s2_inc["model_answer"]).startswith("ERROR:")
+
+        scores = compute_scores(raw_rows)
+        # Sample 1: income (3) correct, category (1) correct, date (3) wrong -> 2/3 correct, weight 4/7
+        # Sample 2: income (3) wrong, category (1) wrong
+        assert scores["summary"]["total_correct"] == 2
+        assert scores["summary"]["total_errors"] == 3
+        print("  [PASS] Fake batch provider: missing key scored wrong, malformed JSON uncached & scored wrong")
+
+        # Re-run: sample 1 served from cache (0 calls for s1), only s2 retried
+        fake.calls = 0
+        with patch("evaluate.run_models.get_provider", return_value=fake), \
+             patch("evaluate.run_models.time.sleep"):
+            run_evaluation(
+                provider_name="gemini",
+                model_name="gemini-fake-batch",
+                samples_path=str(samples_file),
+                out_dir=str(out_dir),
+                batch=True,
+                delay=0.0,
+            )
+        assert fake.calls == 1, f"Sample 1 should hit cache and only uncached s2 called, got {fake.calls}"
+        print("  [PASS] Re-run reused image batch cache (only uncached sample called)")
+
+        # 7c. 429 stops immediately (no retries/sleeps), prints completed count
+        class RateLimitProvider:
+            def __init__(self):
+                self.calls = 0
+
+            def ask_batch(self, **kwargs):
+                self.calls += 1
+                raise RuntimeError("HTTP 429: Too Many Requests")
+
+        rl_sleeps = []
+        rl_prov = RateLimitProvider()
+        with patch("evaluate.run_models.get_provider", return_value=rl_prov), \
+             patch("evaluate.run_models.time.sleep", side_effect=lambda s: rl_sleeps.append(s)):
+            run_evaluation(
+                provider_name="gemini",
+                model_name="gemini-rl-test",
+                samples_path=str(samples_file),
+                out_dir=str(out_dir),
+                batch=True,
+                delay=2.0,
+            )
+        assert rl_prov.calls == 1 and rl_sleeps == [], f"429 must stop immediately without sleeping; calls={rl_prov.calls}, sleeps={rl_sleeps}"
+        print("  [PASS] HTTP 429 stops cleanly on first hit with 0 backoff sleep")
+
+        # 7d. Blind batch mode in shortcut_check.py sends no image
+        class BlindBatchFake:
+            def __init__(self):
+                self.calls = 0
+
+            def ask_batch(self, image_path, questions, seed=None, no_image=False, question_seeds=None):
+                self.calls += 1
+                assert image_path is None and no_image is True
+                return '{"income": "120000", "category": "OBC"}'
+
+        blind_prov = BlindBatchFake()
+        with patch("evaluate.shortcut_check.get_provider", return_value=blind_prov), \
+             patch("evaluate.shortcut_check.time.sleep"):
+            blind_res = run_blind_evaluation(
+                provider_name="gemini",
+                model_name="gemini-blind-batch",
+                samples_path=str(samples_file),
+                limit=1,
+                out_dir=str(out_dir),
+                batch=True,
+                delay=0.0,
+            )
+        assert blind_prov.calls == 1 and len(blind_res) == 3
+        print("  [PASS] shortcut_check blind batch mode sends no_image=True and expands answers")
+
+        # 7e. Report displays "batched: all questions of a form in one request" for real batched results
+        report_file = out_dir / "report.md"
+        generate_markdown_report([("gemini_gemini-fake-batch", scores)], report_file)
+        rep_txt = report_file.read_text(encoding="utf-8")
+        assert "batched: all questions of a form in one request" in rep_txt
+        print("  [PASS] report.md includes 'batched: all questions of a form in one request' for real batched run\n")
+
     print("ALL UNIT TESTS PASSED SUCCESSFULLY!")
 
 
 if __name__ == "__main__":
     test_normalizers()
     test_retry_cache_and_http400()
+    test_batch_mode()

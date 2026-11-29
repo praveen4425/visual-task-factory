@@ -84,6 +84,18 @@ def generate_accuracy_chart(scores_data: Dict[str, Any], chart_out_path: Path, m
     print(f"Saved accuracy chart: {chart_out_path.resolve()}")
 
 
+def _is_model_batched(model_key: str, out_dir: Path) -> bool:
+    """Detect whether a model evaluation was executed in batched mode via _meta.json."""
+    meta_file = out_dir / f"{model_key}_meta.json"
+    if meta_file.exists():
+        try:
+            with open(meta_file, "r", encoding="utf-8") as mf:
+                return bool(json.load(mf).get("batched", False))
+        except Exception:
+            return False
+    return False
+
+
 def generate_markdown_report(
     models_scores: List[Tuple[str, Dict[str, Any]]],
     report_out_path: Path,
@@ -109,7 +121,9 @@ def generate_markdown_report(
 
     # 1. Summary Comparison Table
     lines.append("## 1. Executive Summary & Model Comparison\n")
-    lines.append(f"**Primary Evaluated Model**: `{primary_name}`\n")
+    primary_batched = (not is_mock) and _is_model_batched(primary_name, report_out_path.parent)
+    primary_tag = " *(batched: all questions of a form in one request)*" if primary_batched else ""
+    lines.append(f"**Primary Evaluated Model**: `{primary_name}`{primary_tag}\n")
     lines.append("| Model Name | Total Questions | Correct | Errors | Plain Accuracy | Weighted Accuracy (Critical=3x) |")
     lines.append("| :--- | :---: | :---: | :---: | :---: | :---: |")
 
@@ -120,7 +134,9 @@ def generate_markdown_report(
         err = sum_data["total_errors"]
         p_acc = sum_data["plain_accuracy"] * 100.0
         w_acc = sum_data["weighted_accuracy"] * 100.0
-        lines.append(f"| **{model_name}** | {tot} | {cor} | {err} | **{p_acc:.2f}%** | **{w_acc:.2f}%** |")
+        is_real = "mock" not in model_name.lower()
+        batched_note = " (batched: all questions of a form in one request)" if (is_real and _is_model_batched(model_name, report_out_path.parent)) else ""
+        lines.append(f"| **{model_name}**{batched_note} | {tot} | {cor} | {err} | **{p_acc:.2f}%** | **{w_acc:.2f}%** |")
     lines.append("\n")
 
     # 2. Benchmark Validity & Shortcut Check Table
