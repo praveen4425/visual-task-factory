@@ -230,14 +230,23 @@ def run_evaluation(
             if parsed_dict is None:
                 cache_misses += 1
                 q_seeds = [seed + q_counter + idx + 1 for idx in range(len(questions))]
-                try:
-                    batch_raw_resp, ok = _execute_with_retry(
-                        call_fn=lambda: provider.ask_batch(
+
+                def _timed_batch_call() -> str:
+                    t0 = time.monotonic()
+                    try:
+                        return provider.ask_batch(
                             image_path=str(img_p),
                             questions=questions,
                             seed=seed,
                             question_seeds=q_seeds,
-                        ),
+                        )
+                    finally:
+                        elapsed = time.monotonic() - t0
+                        print(f"    [Batch] sample_{sample_id:03d} elapsed: {elapsed:.2f}s")
+
+                try:
+                    batch_raw_resp, ok = _execute_with_retry(
+                        call_fn=_timed_batch_call,
                         max_retries=max_retries,
                         initial_delay=initial_delay,
                         label=f"sample_{sample_id:03d} batch",

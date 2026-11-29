@@ -581,7 +581,69 @@ def test_batch_mode():
         generate_markdown_report([("gemini_gemini-fake-batch", scores)], report_file)
         rep_txt = report_file.read_text(encoding="utf-8")
         assert "batched: all questions of a form in one request" in rep_txt
-        print("  [PASS] report.md includes 'batched: all questions of a form in one request' for real batched run\n")
+        print("  [PASS] report.md includes 'batched: all questions of a form in one request' for real batched run")
+
+        # 7f. Batch timeout is 240s while single timeout remains 90s; elapsed seconds printed & timeout not cached
+        import io
+        import urllib.request
+        from evaluate.models import BATCH_READ_TIMEOUT, SINGLE_READ_TIMEOUT, GeminiModelProvider
+
+        assert SINGLE_READ_TIMEOUT == 90, f"Single timeout must stay 90, got {SINGLE_READ_TIMEOUT}"
+        assert BATCH_READ_TIMEOUT == 240, f"Batch timeout must be 240, got {BATCH_READ_TIMEOUT}"
+
+        seen_timeouts = []
+
+        class FakeResp2:
+            def __init__(self, payload_dict):
+                self._b = json.dumps(payload_dict).encode("utf-8")
+
+            def read(self):
+                return self._b
+
+            def __enter__(self):
+                return self
+
+            def __exit__(self, *args):
+                return False
+
+        def capture_urlopen(req, timeout=None):
+            seen_timeouts.append(timeout)
+            return FakeResp2({"candidates": [{"content": {"parts": [{"text": '{"category": "OBC"}'}]}}]})
+
+        with patch.dict("os.environ", {"GEMINI_API_KEY": "DUMMY_SECRET_KEY_12345"}), \
+             patch("urllib.request.urlopen", side_effect=capture_urlopen):
+            g_prov = GeminiModelProvider(model_name="gemini-test")
+            g_prov.ask(str(img1), "What category?", question_type="category")
+            g_prov.ask_batch(str(img1), qs)
+
+        assert seen_timeouts == [90, 240], f"Expected [90, 240] timeouts for single vs batch, got {seen_timeouts}"
+
+        # Timed-out batch run prints elapsed time, backs off [5, 15, 45, 90], and writes 0 cache files
+        timeout_dir = tmp_path / "timeout_res"
+
+        class TimeoutBatchProv:
+            def ask_batch(self, **kwargs):
+                raise TimeoutError("timed out")
+
+        t_sleeps = []
+        buf = io.StringIO()
+        with patch("evaluate.run_models.get_provider", return_value=TimeoutBatchProv()), \
+             patch("evaluate.run_models.time.sleep", side_effect=lambda s: t_sleeps.append(s)), \
+             patch("sys.stdout", buf):
+            run_evaluation(
+                provider_name="gemini",
+                model_name="gemini-timeout-test",
+                samples_path=str(samples_file),
+                limit=1,
+                out_dir=str(timeout_dir),
+                batch=True,
+                delay=0.0,
+            )
+        out_txt = buf.getvalue()
+        assert t_sleeps == [5, 15, 45, 90], f"Expected [5, 15, 45, 90], got {t_sleeps}"
+        assert "elapsed:" in out_txt, "Batch elapsed seconds must be printed"
+        assert len(list((timeout_dir / "cache").glob("*.json"))) == 0, "Timed-out batch must never be cached"
+        print("  [PASS] Batch timeout=240s (single=90s unchanged), elapsed printed, backoff [5,15,45,90], timeout uncached\n")
 
     print("ALL UNIT TESTS PASSED SUCCESSFULLY!")
 

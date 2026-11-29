@@ -86,6 +86,8 @@ def _encode_image_base64(image_path: str) -> Tuple[str, str]:
 
 
 UNANSWERED_VALUE = "UNANSWERED"
+SINGLE_READ_TIMEOUT = 90
+BATCH_READ_TIMEOUT = 240
 
 
 def build_system_and_user_prompt(question: str, question_type: str = "") -> Tuple[str, str]:
@@ -374,8 +376,8 @@ class GeminiModelProvider(BaseModelProvider):
                 "Set GEMINI_API_KEY to evaluate using Gemini."
             )
 
-    def _post_gemini(self, url: str, payload: Dict[str, Any]) -> Dict[str, Any]:
-        """Send a POST request to Gemini generateContent with a 90s read timeout."""
+    def _post_gemini(self, url: str, payload: Dict[str, Any], timeout: int = SINGLE_READ_TIMEOUT) -> Dict[str, Any]:
+        """Send a POST request to Gemini generateContent with the configured read timeout."""
         req = urllib.request.Request(
             url,
             data=json.dumps(payload).encode("utf-8"),
@@ -385,7 +387,7 @@ class GeminiModelProvider(BaseModelProvider):
             },
             method="POST",
         )
-        with urllib.request.urlopen(req, timeout=90) as resp:
+        with urllib.request.urlopen(req, timeout=timeout) as resp:
             return json.loads(resp.read().decode("utf-8"))
 
     def _format_masked_error(self, exc: Exception) -> str:
@@ -410,6 +412,7 @@ class GeminiModelProvider(BaseModelProvider):
         user_prompt: str,
         no_image: bool = False,
         max_tokens: int = 256,
+        timeout: int = SINGLE_READ_TIMEOUT,
     ) -> str:
         parts: List[Dict[str, Any]] = [{"text": f"{system_prompt}\n\n{user_prompt}"}]
 
@@ -438,7 +441,7 @@ class GeminiModelProvider(BaseModelProvider):
         }
 
         try:
-            data = self._post_gemini(url, payload)
+            data = self._post_gemini(url, payload, timeout=timeout)
         except urllib.error.HTTPError as he:
             if he.code == 400:
                 body_keys = list(payload.keys())
@@ -456,7 +459,7 @@ class GeminiModelProvider(BaseModelProvider):
                     ]
                 }
                 try:
-                    data = self._post_gemini(url, minimal_payload)
+                    data = self._post_gemini(url, minimal_payload, timeout=timeout)
                 except Exception as exc2:
                     raise RuntimeError(self._format_masked_error(exc2)) from None
             else:
@@ -485,7 +488,9 @@ class GeminiModelProvider(BaseModelProvider):
         no_image: bool = False,
     ) -> str:
         system_prompt, user_prompt = build_system_and_user_prompt(question, question_type)
-        return self._send_prompt(image_path, system_prompt, user_prompt, no_image=no_image, max_tokens=256)
+        return self._send_prompt(
+            image_path, system_prompt, user_prompt, no_image=no_image, max_tokens=256, timeout=SINGLE_READ_TIMEOUT
+        )
 
     def ask_batch(
         self,
@@ -496,7 +501,9 @@ class GeminiModelProvider(BaseModelProvider):
         question_seeds: Optional[List[int]] = None,
     ) -> str:
         system_prompt, user_prompt = build_batch_prompt(questions)
-        return self._send_prompt(image_path, system_prompt, user_prompt, no_image=no_image, max_tokens=512)
+        return self._send_prompt(
+            image_path, system_prompt, user_prompt, no_image=no_image, max_tokens=512, timeout=BATCH_READ_TIMEOUT
+        )
 
 
 class OpenAIModelProvider(BaseModelProvider):
@@ -518,6 +525,7 @@ class OpenAIModelProvider(BaseModelProvider):
         user_prompt: str,
         no_image: bool = False,
         max_tokens: int = 100,
+        timeout: int = SINGLE_READ_TIMEOUT,
     ) -> str:
         user_content: List[Dict[str, Any]] = [{"type": "text", "text": user_prompt}]
         if not no_image and image_path and str(image_path).strip():
@@ -547,7 +555,7 @@ class OpenAIModelProvider(BaseModelProvider):
             },
             method="POST",
         )
-        with urllib.request.urlopen(req, timeout=90) as resp:
+        with urllib.request.urlopen(req, timeout=timeout) as resp:
             data = json.loads(resp.read().decode("utf-8"))
 
         return data["choices"][0]["message"]["content"].strip()
@@ -562,7 +570,9 @@ class OpenAIModelProvider(BaseModelProvider):
         no_image: bool = False,
     ) -> str:
         system_prompt, user_prompt = build_system_and_user_prompt(question, question_type)
-        return self._send_prompt(image_path, system_prompt, user_prompt, no_image=no_image, max_tokens=100)
+        return self._send_prompt(
+            image_path, system_prompt, user_prompt, no_image=no_image, max_tokens=100, timeout=SINGLE_READ_TIMEOUT
+        )
 
     def ask_batch(
         self,
@@ -573,7 +583,9 @@ class OpenAIModelProvider(BaseModelProvider):
         question_seeds: Optional[List[int]] = None,
     ) -> str:
         system_prompt, user_prompt = build_batch_prompt(questions)
-        return self._send_prompt(image_path, system_prompt, user_prompt, no_image=no_image, max_tokens=512)
+        return self._send_prompt(
+            image_path, system_prompt, user_prompt, no_image=no_image, max_tokens=512, timeout=BATCH_READ_TIMEOUT
+        )
 
 
 class AnthropicModelProvider(BaseModelProvider):
@@ -595,6 +607,7 @@ class AnthropicModelProvider(BaseModelProvider):
         user_prompt: str,
         no_image: bool = False,
         max_tokens: int = 100,
+        timeout: int = SINGLE_READ_TIMEOUT,
     ) -> str:
         user_content: List[Dict[str, Any]] = []
         if not no_image and image_path and str(image_path).strip():
@@ -628,7 +641,7 @@ class AnthropicModelProvider(BaseModelProvider):
             },
             method="POST",
         )
-        with urllib.request.urlopen(req, timeout=90) as resp:
+        with urllib.request.urlopen(req, timeout=timeout) as resp:
             data = json.loads(resp.read().decode("utf-8"))
 
         return data["content"][0]["text"].strip()
@@ -643,7 +656,9 @@ class AnthropicModelProvider(BaseModelProvider):
         no_image: bool = False,
     ) -> str:
         system_prompt, user_prompt = build_system_and_user_prompt(question, question_type)
-        return self._send_prompt(image_path, system_prompt, user_prompt, no_image=no_image, max_tokens=100)
+        return self._send_prompt(
+            image_path, system_prompt, user_prompt, no_image=no_image, max_tokens=100, timeout=SINGLE_READ_TIMEOUT
+        )
 
     def ask_batch(
         self,
@@ -654,7 +669,9 @@ class AnthropicModelProvider(BaseModelProvider):
         question_seeds: Optional[List[int]] = None,
     ) -> str:
         system_prompt, user_prompt = build_batch_prompt(questions)
-        return self._send_prompt(image_path, system_prompt, user_prompt, no_image=no_image, max_tokens=512)
+        return self._send_prompt(
+            image_path, system_prompt, user_prompt, no_image=no_image, max_tokens=512, timeout=BATCH_READ_TIMEOUT
+        )
 
 
 def get_provider(provider_name: str, model_name: Optional[str] = None) -> BaseModelProvider:
