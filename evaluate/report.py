@@ -102,28 +102,39 @@ def generate_markdown_report(
     validity_data: Optional[Dict[str, Any]] = None,
 ):
     """
-    Generate markdown report comparing one or multiple models across layouts, degradations,
-    all 9 question types, and including benchmark shortcut/validity verification.
+    Generate markdown report from real evaluation scores (never mixing mock into main tables),
+    including weighted formula, model status table, data-only Findings, shortcut validity,
+    and costliest error gallery.
     """
     report_out_path.parent.mkdir(parents=True, exist_ok=True)
     lines: List[str] = []
 
-    lines.append("# Multimodal Document Comprehension Evaluation Report\n")
-    lines.append("Evaluation and benchmarking of vision AI models on synthetic bilingual (Hindi + English) benefit application forms.\n")
-
-    # Check if primary model is mock
     primary_name, primary_score = models_scores[0]
     is_mock = "mock" in primary_name.lower()
+    primary_batched = _is_model_batched(primary_name, report_out_path.parent)
+    total_q = primary_score["summary"]["total_questions"]
+    num_forms = total_q // 9 if total_q % 9 == 0 else total_q
+    clean_model = primary_name.split("_", 1)[1] if "_" in primary_name else primary_name
 
-    if is_mock:
+    if not is_mock:
+        mode_str = "batched mode" if primary_batched else "single-question mode"
+        lines.append(f"**REAL DATA: {clean_model}, {mode_str}, {num_forms} forms, {total_q} questions**\n")
+    else:
         lines.append("> [!NOTE]")
         lines.append("> **MOCK DATA - not real findings**: Evaluated using the deterministic mock model provider for pipeline validation without external API calls.\n")
 
-    # 1. Summary Comparison Table
-    lines.append("## 1. Executive Summary & Model Comparison\n")
-    primary_batched = (not is_mock) and _is_model_batched(primary_name, report_out_path.parent)
-    primary_tag = " *(batched: all questions of a form in one request)*" if primary_batched else ""
+    lines.append("# Multimodal Document Comprehension Evaluation Report\n")
+    lines.append("Evaluation and benchmarking of vision AI models on synthetic bilingual (Hindi + English) benefit application forms.\n")
+
+    # 1. Summary Comparison & Model Status
+    lines.append("## 1. Executive Summary & Model Status\n")
+    primary_tag = " *(batched: all questions of a form in one request)*" if ((not is_mock) and primary_batched) else ""
     lines.append(f"**Primary Evaluated Model**: `{primary_name}`{primary_tag}\n")
+    lines.append(
+        "**Weighted Accuracy Formula**: "
+        "`WeightedAccuracy = 1 - sum(w_i * e_i) / sum(w_i)` "
+        "(`w_i = 3` for critical types, `w_i = 1` for minor types, `e_i = 1` if wrong else `0`).\n"
+    )
     lines.append("| Model Name | Total Questions | Correct | Errors | Plain Accuracy | Weighted Accuracy (Critical=3x) |")
     lines.append("| :--- | :---: | :---: | :---: | :---: | :---: |")
 
@@ -137,15 +148,91 @@ def generate_markdown_report(
         is_real = "mock" not in model_name.lower()
         batched_note = " (batched: all questions of a form in one request)" if (is_real and _is_model_batched(model_name, report_out_path.parent)) else ""
         lines.append(f"| **{model_name}**{batched_note} | {tot} | {cor} | {err} | **{p_acc:.2f}%** | **{w_acc:.2f}%** |")
-    lines.append("\n")
+    lines.append("")
+
+    if not is_mock:
+        lines.append("### Model Integration Status\n")
+        lines.append("| Provider | Status | Scope / Notes |")
+        lines.append("| :--- | :--- | :--- |")
+        lines.append(f"| **Gemini (`{clean_model}`)** | **Tested (Real)** | Evaluated on {num_forms} forms ({total_q} questions), {mode_str} |")
+        lines.append("| **OpenAI** | **Supported (Not Evaluated)** | Provider integration in `evaluate/models.py`; not evaluated in this run |")
+        lines.append("| **Anthropic** | **Supported (Not Evaluated)** | Provider integration in `evaluate/models.py`; not evaluated in this run |")
+        lines.append("| **Mock (`mock-multimodal-v1`)** | **Offline Testing Only** | Separate mock artifacts only; never mixed into real tables |")
+        lines.append("")
+
+        # Actual-numbers-only Findings section
+        by_deg = primary_score.get("by_degradation", {})
+        l0 = by_deg.get("level_0", {})
+        l3 = by_deg.get("level_3", {})
+        l0_p, l3_p = l0.get("plain_accuracy", 0.0) * 100.0, l3.get("plain_accuracy", 0.0) * 100.0
+        l0_w, l3_w = l0.get("weighted_accuracy", 0.0) * 100.0, l3.get("weighted_accuracy", 0.0) * 100.0
+
+        by_type = primary_score.get("by_type", {})
+        sorted_types = sorted(by_type.items(), key=lambda kv: kv[1].get("accuracy", 0.0))
+        weakest_qt, weakest_info = sorted_types[0]
+        strongest_acc = max(v.get("accuracy", 0.0) for v in by_type.values())
+        strongest_qts = [k for k, v in by_type.items() if v.get("accuracy", 0.0) == strongest_acc]
+
+        plain_pct = primary_score["summary"]["plain_accuracy"] * 100.0
+        weighted_pct = primary_score["summary"]["weighted_accuracy"] * 100.0
+        gap_pp = weighted_pct - plain_pct
+
+        lines.append("## Findings (Actual Measured Numbers Only)\n")
+        lines.append(
+            f"> **Sample Size Caveat:** These findings come from **{num_forms} forms ({total_q} questions)** "
+            f"evaluated with one model (`{clean_model}`). Because {num_forms} forms is a small sample "
+            f"({num_forms // 4} forms per degradation level), single-question errors noticeably affect percentages.\n"
+        )
+        lines.append(
+            f"- **Scan Level 0 vs. Level 3:** Level 0 (clean) scored **{l0_p:.2f}%** plain / **{l0_w:.2f}%** weighted "
+            f"({l0.get('correct', 0)}/{l0.get('total', 0)}), while Level 3 (heavy scan damage) scored "
+            f"**{l3_p:.2f}%** plain / **{l3_w:.2f}%** weighted ({l3.get('correct', 0)}/{l3.get('total', 0)}) — "
+            f"a delta of **{l3_p - l0_p:+.2f} pp** plain ({l3_w - l0_w:+.2f} pp weighted)."
+        )
+        lines.append(
+            f"- **Strongest Question Types:** {', '.join(f'`{q}`' for q in strongest_qts)} achieved "
+            f"**{strongest_acc*100:.2f}%** accuracy."
+        )
+        lines.append(
+            f"- **Weakest Question Type:** `{weakest_qt}` scored **{weakest_info.get('accuracy', 0.0)*100:.2f}%** "
+            f"({weakest_info.get('correct', 0)}/{weakest_info.get('total', 0)})."
+        )
+        lines.append(
+            f"- **Plain vs. Weighted Gap:** Weighted accuracy (**{weighted_pct:.2f}%**) differs from plain accuracy "
+            f"(**{plain_pct:.2f}%**) by **{gap_pp:+.2f} pp** because critical items (`3x`) achieved "
+            f"**{primary_score.get('by_severity', {}).get('critical', {}).get('accuracy', 0.0)*100:.2f}%** "
+            f"({primary_score.get('by_severity', {}).get('critical', {}).get('correct', 0)}/"
+            f"{primary_score.get('by_severity', {}).get('critical', {}).get('total', 0)}) vs. "
+            f"**{primary_score.get('by_severity', {}).get('minor', {}).get('accuracy', 0.0)*100:.2f}%** on minor items (`1x`)."
+        )
+        if validity_data:
+            cov = validity_data.get("samples_covered", num_forms)
+            req = validity_data.get("samples_requested", num_forms)
+            flagged = [
+                f"`{t['type']}` ({t['validity']})"
+                for t in validity_data.get("summary_table", [])
+                if t.get("validity") != "VALID"
+            ]
+            flag_str = ", ".join(flagged) if flagged else "None (0 question types flagged as SHORTCUT RISKY or MODERATE)"
+            lines.append(
+                f"- **Blind-Check Flags ({cov}/{req} forms covered):** Overall blind accuracy **{validity_data['overall']['blind_accuracy']*100:.1f}%** "
+                f"vs. vision **{validity_data['overall']['vision_accuracy']*100:.1f}%** "
+                f"(visual lift **+{validity_data['overall']['visual_lift']*100:.1f}%**). Flagged types: {flag_str}."
+            )
+        lines.append("")
 
     # 2. Benchmark Validity & Shortcut Check Table
     if validity_data:
         lines.append("## 2. Benchmark Validity & Language Prior Check (No-Image Run)\n")
-        lines.append("Comparing vision-enabled model accuracy against blind / no-image questioning and random guessing baseline:\n")
+        cov = validity_data.get("samples_covered", "-")
+        req = validity_data.get("samples_requested", "-")
+        lines.append(
+            f"Comparing vision-enabled model accuracy against blind / no-image questioning "
+            f"(forms covered: **{cov}/{req}**) and random guessing baseline:\n"
+        )
         lines.append(f"- **Overall Blind Accuracy (No Image)**: {validity_data['overall']['blind_accuracy']*100:.1f}%")
         lines.append(f"- **Overall Vision Accuracy**: {validity_data['overall']['vision_accuracy']*100:.1f}%")
-        lines.append(f"- **Overall Visual Lift ($\Delta$)**: +{validity_data['overall']['visual_lift']*100:.1f}%")
+        lines.append(f"- **Overall Visual Lift ($\\Delta$)**: +{validity_data['overall']['visual_lift']*100:.1f}%")
         lines.append(f"- **Overall Benchmark Status**: **{validity_data['overall']['overall_validity']}**\n")
 
         lines.append("| Question Type | Random Baseline | Blind / No-Image Acc | Vision Acc | Visual Lift ($\\Delta$) | Validity Verdict |")
@@ -220,7 +307,7 @@ def generate_markdown_report(
         "consistency": "Applicant vs Account holder matching",
         "income_band": "Income threshold bracket reasoning",
         "checkbox_count": "Count of ticked verification boxes",
-        "field_location": "Layout-dependent signature position",
+        "field_location": "Nearest field directly below Applicant Name",
     }
 
     for qt, qinfo in primary_score.get("by_type", {}).items():
@@ -246,25 +333,24 @@ def generate_markdown_report(
         lines.append(f"| **{sev.capitalize()}** | {w_str} | {tot} | {cor} | **{acc:.2f}%** |")
     lines.append("\n")
 
-    # 7. Top 10 Error Examples
-    lines.append("## 7. Top 10 Error Examples\n")
+    # 7. Error Gallery (8 costliest errors: critical 3x first, then minor 1x)
+    lines.append("## 7. Error Gallery (Costliest Errors, up to 8)\n")
     errors = primary_score.get("errors", [])
     if errors:
-        lines.append("| # | Sample ID | Layout | Degr. | Question Type | Severity | Ground Truth (Expected) | Model Output (Got) |")
-        lines.append("| :---: | :---: | :---: | :---: | :--- | :---: | :--- | :--- |")
-        for i, err in enumerate(errors[:10], start=1):
+        cost_sorted = sorted(
+            errors,
+            key=lambda e: (0 if str(e.get("severity", "")).lower() == "critical" else 1, e.get("sample_id", 0)),
+        )[:8]
+        lines.append("| # | Sample ID | Image File | Question | Severity | Expected | Model Answer |")
+        lines.append("| :---: | :---: | :--- | :--- | :---: | :--- | :--- |")
+        for i, err in enumerate(cost_sorted, start=1):
             sid = err.get("sample_id", "-")
-            lid = err.get("layout_id", "-")
-            deg = f"L{err.get('degradation_level', '-')}"
-            qtype = err.get("type", "-")
-            sev = err.get("severity", "-")
+            img_name = Path(str(err.get("image_path", ""))).name or "-"
+            q_txt = str(err.get("question", "-"))
+            sev = "critical (3x)" if str(err.get("severity", "")).lower() == "critical" else "minor (1x)"
             exp = str(err.get("expected", ""))
             got = str(err.get("got", ""))
-            if len(exp) > 40:
-                exp = exp[:37] + "..."
-            if len(got) > 40:
-                got = got[:37] + "..."
-            lines.append(f"| {i} | {sid} | {lid} | {deg} | {qtype} | {sev} | `{exp}` | `{got}` |")
+            lines.append(f"| {i} | {sid} | `{img_name}` | {q_txt} | {sev} | `{exp}` | `{got}` |")
     else:
         lines.append("No errors recorded (100% accuracy)!\n")
 
@@ -296,8 +382,10 @@ def generate_reports(
                 files_to_load.append(resolved)
     else:
         pattern = str(out_p / "*_scores.json")
-        for f in glob.glob(pattern):
-            files_to_load.append(Path(f))
+        all_found = [Path(f) for f in sorted(glob.glob(pattern))]
+        real_only = [fp for fp in all_found if "mock" not in fp.name.lower()]
+        # Never mix mock results into real main tables; use real scores whenever available
+        files_to_load = real_only if real_only else all_found
 
     if not files_to_load:
         raise FileNotFoundError(f"No score files found to generate report in {out_p.resolve()}")
@@ -309,17 +397,21 @@ def generate_reports(
         name = fp.stem.replace("_scores", "")
         models_scores.append((name, data))
 
-    # Check for shortcut_validity.json
+    # Check for shortcut_validity.json (only apply to real report if provider matches real or mock if mock)
     validity_data = None
-    validity_file = out_p / "shortcut_validity.json"
+    is_primary_mock = "mock" in models_scores[0][0].lower()
+    validity_file = out_p / ("mock_shortcut_validity.json" if is_primary_mock and (out_p / "mock_shortcut_validity.json").exists() else "shortcut_validity.json")
     if validity_file.exists():
         try:
             with open(validity_file, "r", encoding="utf-8") as vf:
-                validity_data = json.load(vf)
+                cand_val = json.load(vf)
+            val_is_mock = "mock" in str(cand_val.get("provider", "")).lower()
+            if val_is_mock == is_primary_mock:
+                validity_data = cand_val
         except Exception:
             validity_data = None
 
-    # Generate report.md
+    # Generate report.md (and keep mock output in mock_report.md when real scores exist)
     report_file = out_p / "report.md"
     generate_markdown_report(models_scores, report_file, validity_data=validity_data)
 
@@ -328,8 +420,26 @@ def generate_reports(
     chart_file = out_p / "accuracy_by_degradation.png"
     generate_accuracy_chart(primary_data, chart_file, model_name=primary_name)
 
+    # If real report was generated and separate mock scores exist, emit mock_report.md separately
+    if not is_primary_mock:
+        mock_scores_files = [Path(f) for f in sorted(glob.glob(str(out_p / "mock_*_scores.json")))]
+        if mock_scores_files:
+            mock_models = []
+            for mfp in mock_scores_files:
+                with open(mfp, "r", encoding="utf-8") as mf:
+                    mock_models.append((mfp.stem.replace("_scores", ""), json.load(mf)))
+            mock_val = None
+            mock_vf = out_p / "mock_shortcut_validity.json"
+            if mock_vf.exists():
+                try:
+                    mock_val = json.loads(mock_vf.read_text(encoding="utf-8"))
+                except Exception:
+                    mock_val = None
+            generate_markdown_report(mock_models, out_p / "mock_report.md", validity_data=mock_val)
+
 
 def main():
+    """Parse CLI arguments and generate markdown and chart reports from score JSONs."""
     parser = argparse.ArgumentParser(description="Generate evaluation report and charts")
     parser.add_argument("--scores", nargs="*", default=None, help="Path(s) to score JSON files")
     parser.add_argument("--out", type=str, default="results", help="Directory to save report and charts")

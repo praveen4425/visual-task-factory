@@ -23,7 +23,7 @@ from evaluate.models import (
     parse_batch_json,
 )
 from evaluate.run_models import RateLimitStop, _execute_with_retry, _is_valid_response
-from evaluate.score import is_answer_correct, normalize_answer
+from evaluate.score import is_answer_correct
 
 # Theoretical random guessing baselines for the 9 question types
 THEORETICAL_BASELINES = {
@@ -63,11 +63,13 @@ def run_blind_evaluation(
     max_retries: int = 5,
     batch: bool = False,
     delay: float = 2.0,
-) -> List[Dict[str, Any]]:
+    thinking: Optional[str] = "minimal",
+) -> Tuple[List[Dict[str, Any]], int, int]:
     """
     Run questions in no-image mode (zero visual input provided).
     Strictly verifies that no image data is passed to the provider.
     Supports --batch (one no-image JSON request per sample).
+    Returns (blind_results, samples_covered, samples_requested).
     """
     out_path = Path(out_dir)
     if not out_path.is_absolute():
@@ -94,7 +96,7 @@ def run_blind_evaluation(
         samples = samples[:limit]
 
     actual_model = model_name or DEFAULT_MODELS.get(provider_name.lower(), "default-model")
-    provider = get_provider(provider_name, actual_model)
+    provider = get_provider(provider_name, actual_model, thinking=thinking)
 
     print(f"Running Blind / No-Image Evaluation:")
     print(f"  Provider: {provider_name}")
@@ -279,7 +281,7 @@ def run_blind_evaluation(
             break
         completed_samples += 1
 
-    return blind_results
+    return blind_results, completed_samples, len(samples)
 
 
 def evaluate_shortcut_validity(
@@ -425,6 +427,7 @@ def run_shortcut_pipeline(
     out_dir: str = "results",
     batch: bool = False,
     delay: float = 2.0,
+    thinking: Optional[str] = "minimal",
 ) -> Dict[str, Any]:
     """Execute complete shortcut verification pipeline."""
     actual_model = model or DEFAULT_MODELS.get(provider.lower(), "default-model")
@@ -436,7 +439,7 @@ def run_shortcut_pipeline(
     out_p.mkdir(parents=True, exist_ok=True)
 
     # 1. Run blind evaluation
-    blind_results = run_blind_evaluation(
+    blind_results, samples_covered, samples_requested = run_blind_evaluation(
         provider_name=provider,
         model_name=actual_model,
         samples_path=samples_path,
@@ -444,6 +447,7 @@ def run_shortcut_pipeline(
         out_dir=out_dir,
         batch=batch,
         delay=delay,
+        thinking=thinking,
     )
 
     # 2. Check for existing vision scores
@@ -463,12 +467,16 @@ def run_shortcut_pipeline(
         provider_name=provider,
         model_name=actual_model,
     )
+    validity_data["samples_covered"] = samples_covered
+    validity_data["samples_requested"] = samples_requested
+    validity_data["batch"] = batch
 
     # 4. Save results
     out_json = out_p / "shortcut_validity.json"
     with open(out_json, "w", encoding="utf-8") as f:
         json.dump(validity_data, f, indent=2, ensure_ascii=False)
-    print(f"\nSaved shortcut validity data to: {out_json.resolve()}\n")
+    print(f"\nBlind forms covered: {samples_covered}/{samples_requested}")
+    print(f"Saved shortcut validity data to: {out_json.resolve()}\n")
 
     # 5. Print table
     print_validity_table(validity_data)
@@ -477,6 +485,7 @@ def run_shortcut_pipeline(
 
 
 def main():
+    """Parse CLI arguments and execute the blind (no-image) benchmark validity check."""
     parser = argparse.ArgumentParser(description="Evaluate Benchmark Shortcut and Validity (No-Image Run)")
     parser.add_argument("--provider", type=str, default="mock", help="Model provider (default: mock)")
     parser.add_argument("--model", type=str, default=None, help="Model name")
@@ -485,6 +494,7 @@ def main():
     parser.add_argument("--out", type=str, default="results", help="Directory to save validity results")
     parser.add_argument("--batch", action="store_true", help="Send all questions per sample in a single blind JSON request")
     parser.add_argument("--delay", type=float, default=2.0, help="Delay in seconds between real API calls (default: 2.0)")
+    parser.add_argument("--thinking", type=str, default="minimal", choices=["minimal", "default"], help="Gemini thinking mode (default: minimal)")
     args = parser.parse_args()
 
     run_shortcut_pipeline(
@@ -495,6 +505,7 @@ def main():
         out_dir=args.out,
         batch=args.batch,
         delay=args.delay,
+        thinking=args.thinking,
     )
 
 

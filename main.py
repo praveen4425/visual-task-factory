@@ -138,6 +138,7 @@ def run_full_pipeline(
 
 
 def main():
+    """Parse CLI arguments and run the form generation and evaluation pipeline."""
     parser = argparse.ArgumentParser(description="Visual Task Factory - Synthetic Document Pipeline & Evaluation")
     parser.add_argument("--n", type=int, default=12, help="Number of samples to generate (default: 12)")
     parser.add_argument("--out", type=str, default="samples", help="Output directory path (default: samples)")

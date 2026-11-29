@@ -1,93 +1,93 @@
 {
-  "provider": "mock",
-  "model": "mock-multimodal-v1",
+  "provider": "gemini",
+  "model": "gemini-3.5-flash-lite",
   "overall": {
-    "total_questions": 1080,
-    "blind_accuracy": 0.1769,
-    "vision_accuracy": 0.8167,
-    "visual_lift": 0.6398,
+    "total_questions": 540,
+    "blind_accuracy": 0.1444,
+    "vision_accuracy": 0.9889,
+    "visual_lift": 0.8445,
     "overall_validity": "VALID"
   },
   "by_type": {
     "signature": {
-      "total": 120,
-      "correct": 28,
+      "total": 60,
+      "correct": 14,
       "blind_accuracy": 0.2333,
       "random_baseline": 0.5,
-      "vision_accuracy": 0.7833,
-      "visual_lift": 0.55,
-      "validity": "VALID"
-    },
-    "consistency": {
-      "total": 120,
-      "correct": 43,
-      "blind_accuracy": 0.3583,
-      "random_baseline": 0.5,
-      "vision_accuracy": 0.8167,
-      "visual_lift": 0.4584,
-      "validity": "VALID"
-    },
-    "category": {
-      "total": 120,
-      "correct": 39,
-      "blind_accuracy": 0.325,
-      "random_baseline": 0.25,
-      "vision_accuracy": 0.7917,
-      "visual_lift": 0.4667,
-      "validity": "VALID"
-    },
-    "income_band": {
-      "total": 120,
-      "correct": 27,
-      "blind_accuracy": 0.225,
-      "random_baseline": 0.3333,
-      "vision_accuracy": 0.8333,
-      "visual_lift": 0.6083,
-      "validity": "VALID"
-    },
-    "field_location": {
-      "total": 120,
-      "correct": 28,
-      "blind_accuracy": 0.2333,
-      "random_baseline": 0.1667,
-      "vision_accuracy": 0.8083,
-      "visual_lift": 0.575,
-      "validity": "VALID"
-    },
-    "checkbox_count": {
-      "total": 120,
-      "correct": 0,
-      "blind_accuracy": 0.0,
-      "random_baseline": 0.2,
-      "vision_accuracy": 0.825,
-      "visual_lift": 0.825,
-      "validity": "VALID"
-    },
-    "checkbox": {
-      "total": 120,
-      "correct": 16,
-      "blind_accuracy": 0.1333,
-      "random_baseline": 0.0625,
-      "vision_accuracy": 0.8833,
+      "vision_accuracy": 0.9833,
       "visual_lift": 0.75,
       "validity": "VALID"
     },
+    "consistency": {
+      "total": 60,
+      "correct": 19,
+      "blind_accuracy": 0.3167,
+      "random_baseline": 0.5,
+      "vision_accuracy": 1.0,
+      "visual_lift": 0.6833,
+      "validity": "VALID"
+    },
+    "category": {
+      "total": 60,
+      "correct": 13,
+      "blind_accuracy": 0.2167,
+      "random_baseline": 0.25,
+      "vision_accuracy": 1.0,
+      "visual_lift": 0.7833,
+      "validity": "VALID"
+    },
+    "income_band": {
+      "total": 60,
+      "correct": 17,
+      "blind_accuracy": 0.2833,
+      "random_baseline": 0.3333,
+      "vision_accuracy": 1.0,
+      "visual_lift": 0.7167,
+      "validity": "VALID"
+    },
+    "field_location": {
+      "total": 60,
+      "correct": 7,
+      "blind_accuracy": 0.1167,
+      "random_baseline": 0.1667,
+      "vision_accuracy": 0.9167,
+      "visual_lift": 0.8,
+      "validity": "VALID"
+    },
+    "checkbox_count": {
+      "total": 60,
+      "correct": 4,
+      "blind_accuracy": 0.0667,
+      "random_baseline": 0.2,
+      "vision_accuracy": 1.0,
+      "visual_lift": 0.9333,
+      "validity": "VALID"
+    },
+    "checkbox": {
+      "total": 60,
+      "correct": 4,
+      "blind_accuracy": 0.0667,
+      "random_baseline": 0.0625,
+      "vision_accuracy": 1.0,
+      "visual_lift": 0.9333,
+      "validity": "VALID"
+    },
     "income": {
-      "total": 120,
-      "correct": 10,
-      "blind_accuracy": 0.0833,
+      "total": 60,
+      "correct": 0,
+      "blind_accuracy": 0.0,
       "random_baseline": 0.0833,
-      "vision_accuracy": 0.825,
-      "visual_lift": 0.7417,
+      "vision_accuracy": 1.0,
+      "visual_lift": 1.0,
       "validity": "VALID"
     },
     "date": {
-      "total": 120,
+      "total": 60,
       "correct": 0,
       "blind_accuracy": 0.0,
       "random_baseline": 0.0035,
-      "vision_accuracy": 0.7833,
-      "visual_lift": 0.7833,
+      "vision_accuracy": 1.0,
+      "visual_lift": 1.0,
       "validity": "VALID"
     }
   },
@@ -96,73 +96,76 @@
       "type": "signature",
       "random_baseline": 0.5,
       "blind_accuracy": 0.2333,
-      "vision_accuracy": 0.7833,
-      "visual_lift": 0.55,
+      "vision_accuracy": 0.9833,
+      "visual_lift": 0.75,
       "validity": "VALID"
     },
     {
       "type": "consistency",
       "random_baseline": 0.5,
-      "blind_accuracy": 0.3583,
-      "vision_accuracy": 0.8167,
-      "visual_lift": 0.4584,
+      "blind_accuracy": 0.3167,
+      "vision_accuracy": 1.0,
+      "visual_lift": 0.6833,
       "validity": "VALID"
     },
     {
       "type": "category",
       "random_baseline": 0.25,
-      "blind_accuracy": 0.325,
-      "vision_accuracy": 0.7917,
-      "visual_lift": 0.4667,
+      "blind_accuracy": 0.2167,
+      "vision_accuracy": 1.0,
+      "visual_lift": 0.7833,
       "validity": "VALID"
     },
     {
       "type": "income_band",
       "random_baseline": 0.3333,
-      "blind_accuracy": 0.225,
-      "vision_accuracy": 0.8333,
-      "visual_lift": 0.6083,
+      "blind_accuracy": 0.2833,
+      "vision_accuracy": 1.0,
+      "visual_lift": 0.7167,
       "validity": "VALID"
     },
     {
       "type": "field_location",
       "random_baseline": 0.1667,
-      "blind_accuracy": 0.2333,
-      "vision_accuracy": 0.8083,
-      "visual_lift": 0.575,
+      "blind_accuracy": 0.1167,
+      "vision_accuracy": 0.9167,
+      "visual_lift": 0.8,
       "validity": "VALID"
     },
     {
       "type": "checkbox_count",
       "random_baseline": 0.2,
-      "blind_accuracy": 0.0,
-      "vision_accuracy": 0.825,
-      "visual_lift": 0.825,
+      "blind_accuracy": 0.0667,
+      "vision_accuracy": 1.0,
+      "visual_lift": 0.9333,
       "validity": "VALID"
     },
     {
       "type": "checkbox",
       "random_baseline": 0.0625,
-      "blind_accuracy": 0.1333,
-      "vision_accuracy": 0.8833,
-      "visual_lift": 0.75,
+      "blind_accuracy": 0.0667,
+      "vision_accuracy": 1.0,
+      "visual_lift": 0.9333,
       "validity": "VALID"
     },
     {
       "type": "income",
       "random_baseline": 0.0833,
-      "blind_accuracy": 0.0833,
-      "vision_accuracy": 0.825,
-      "visual_lift": 0.7417,
+      "blind_accuracy": 0.0,
+      "vision_accuracy": 1.0,
+      "visual_lift": 1.0,
       "validity": "VALID"
     },
     {
       "type": "date",
       "random_baseline": 0.0035,
       "blind_accuracy": 0.0,
-      "vision_accuracy": 0.7833,
-      "visual_lift": 0.7833,
+      "vision_accuracy": 1.0,
+      "visual_lift": 1.0,
       "validity": "VALID"
     }
-  ]
+  ],
+  "samples_covered": 60,
+  "samples_requested": 60,
+  "batch": true
 }

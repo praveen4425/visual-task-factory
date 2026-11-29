@@ -1,0 +1,412 @@
+{
+  "summary": {
+    "total_questions": 540,
+    "total_correct": 534,
+    "plain_accuracy": 0.9889,
+    "weighted_accuracy": 0.9942,
+    "total_errors": 6
+  },
+  "by_degradation": {
+    "level_0": {
+      "level": 0,
+      "total": 135,
+      "correct": 133,
+      "plain_accuracy": 0.9852,
+      "weighted_accuracy": 0.9942
+    },
+    "level_1": {
+      "level": 1,
+      "total": 135,
+      "correct": 134,
+      "plain_accuracy": 0.9926,
+      "weighted_accuracy": 0.9971
+    },
+    "level_2": {
+      "level": 2,
+      "total": 135,
+      "correct": 133,
+      "plain_accuracy": 0.9852,
+      "weighted_accuracy": 0.9884
+    },
+    "level_3": {
+      "level": 3,
+      "total": 135,
+      "correct": 134,
+      "plain_accuracy": 0.9926,
+      "weighted_accuracy": 0.9971
+    }
+  },
+  "by_layout": {
+    "layout_1": {
+      "layout_id": 1,
+      "total": 180,
+      "correct": 177,
+      "plain_accuracy": 0.9833,
+      "weighted_accuracy": 0.9935
+    },
+    "layout_2": {
+      "layout_id": 2,
+      "total": 180,
+      "correct": 179,
+      "plain_accuracy": 0.9944,
+      "weighted_accuracy": 0.9978
+    },
+    "layout_3": {
+      "layout_id": 3,
+      "total": 180,
+      "correct": 178,
+      "plain_accuracy": 0.9889,
+      "weighted_accuracy": 0.9913
+    }
+  },
+  "by_type": {
+    "checkbox": {
+      "type": "checkbox",
+      "total": 60,
+      "correct": 60,
+      "accuracy": 1.0
+    },
+    "income": {
+      "type": "income",
+      "total": 60,
+      "correct": 60,
+      "accuracy": 1.0
+    },
+    "signature": {
+      "type": "signature",
+      "total": 60,
+      "correct": 59,
+      "accuracy": 0.9833
+    },
+    "category": {
+      "type": "category",
+      "total": 60,
+      "correct": 60,
+      "accuracy": 1.0
+    },
+    "date": {
+      "type": "date",
+      "total": 60,
+      "correct": 60,
+      "accuracy": 1.0
+    },
+    "consistency": {
+      "type": "consistency",
+      "total": 60,
+      "correct": 60,
+      "accuracy": 1.0
+    },
+    "income_band": {
+      "type": "income_band",
+      "total": 60,
+      "correct": 60,
+      "accuracy": 1.0
+    },
+    "checkbox_count": {
+      "type": "checkbox_count",
+      "total": 60,
+      "correct": 60,
+      "accuracy": 1.0
+    },
+    "field_location": {
+      "type": "field_location",
+      "total": 60,
+      "correct": 55,
+      "accuracy": 0.9167
+    }
+  },
+  "by_severity": {
+    "critical": {
+      "severity": "critical",
+      "total": 420,
+      "correct": 419,
+      "accuracy": 0.9976
+    },
+    "minor": {
+      "severity": "minor",
+      "total": 120,
+      "correct": 115,
+      "accuracy": 0.9583
+    }
+  },
+  "type_by_degradation_matrix": {
+    "checkbox": {
+      "0": {
+        "total": 15,
+        "correct": 15,
+        "accuracy": 1.0
+      },
+      "1": {
+        "total": 15,
+        "correct": 15,
+        "accuracy": 1.0
+      },
+      "2": {
+        "total": 15,
+        "correct": 15,
+        "accuracy": 1.0
+      },
+      "3": {
+        "total": 15,
+        "correct": 15,
+        "accuracy": 1.0
+      }
+    },
+    "income": {
+      "0": {
+        "total": 15,
+        "correct": 15,
+        "accuracy": 1.0
+      },
+      "1": {
+        "total": 15,
+        "correct": 15,
+        "accuracy": 1.0
+      },
+      "2": {
+        "total": 15,
+        "correct": 15,
+        "accuracy": 1.0
+      },
+      "3": {
+        "total": 15,
+        "correct": 15,
+        "accuracy": 1.0
+      }
+    },
+    "signature": {
+      "0": {
+        "total": 15,
+        "correct": 15,
+        "accuracy": 1.0
+      },
+      "1": {
+        "total": 15,
+        "correct": 15,
+        "accuracy": 1.0
+      },
+      "2": {
+        "total": 15,
+        "correct": 14,
+        "accuracy": 0.9333
+      },
+      "3": {
+        "total": 15,
+        "correct": 15,
+        "accuracy": 1.0
+      }
+    },
+    "category": {
+      "0": {
+        "total": 15,
+        "correct": 15,
+        "accuracy": 1.0
+      },
+      "1": {
+        "total": 15,
+        "correct": 15,
+        "accuracy": 1.0
+      },
+      "2": {
+        "total": 15,
+        "correct": 15,
+        "accuracy": 1.0
+      },
+      "3": {
+        "total": 15,
+        "correct": 15,
+        "accuracy": 1.0
+      }
+    },
+    "date": {
+      "0": {
+        "total": 15,
+        "correct": 15,
+        "accuracy": 1.0
+      },
+      "1": {
+        "total": 15,
+        "correct": 15,
+        "accuracy": 1.0
+      },
+      "2": {
+        "total": 15,
+        "correct": 15,
+        "accuracy": 1.0
+      },
+      "3": {
+        "total": 15,
+        "correct": 15,
+        "accuracy": 1.0
+      }
+    },
+    "consistency": {
+      "0": {
+        "total": 15,
+        "correct": 15,
+        "accuracy": 1.0
+      },
+      "1": {
+        "total": 15,
+        "correct": 15,
+        "accuracy": 1.0
+      },
+      "2": {
+        "total": 15,
+        "correct": 15,
+        "accuracy": 1.0
+      },
+      "3": {
+        "total": 15,
+        "correct": 15,
+        "accuracy": 1.0
+      }
+    },
+    "income_band": {
+      "0": {
+        "total": 15,
+        "correct": 15,
+        "accuracy": 1.0
+      },
+      "1": {
+        "total": 15,
+        "correct": 15,
+        "accuracy": 1.0
+      },
+      "2": {
+        "total": 15,
+        "correct": 15,
+        "accuracy": 1.0
+      },
+      "3": {
+        "total": 15,
+        "correct": 15,
+        "accuracy": 1.0
+      }
+    },
+    "checkbox_count": {
+      "0": {
+        "total": 15,
+        "correct": 15,
+        "accuracy": 1.0
+      },
+      "1": {
+        "total": 15,
+        "correct": 15,
+        "accuracy": 1.0
+      },
+      "2": {
+        "total": 15,
+        "correct": 15,
+        "accuracy": 1.0
+      },
+      "3": {
+        "total": 15,
+        "correct": 15,
+        "accuracy": 1.0
+      }
+    },
+    "field_location": {
+      "0": {
+        "total": 15,
+        "correct": 13,
+        "accuracy": 0.8667
+      },
+      "1": {
+        "total": 15,
+        "correct": 14,
+        "accuracy": 0.9333
+      },
+      "2": {
+        "total": 15,
+        "correct": 14,
+        "accuracy": 0.9333
+      },
+      "3": {
+        "total": 15,
+        "correct": 14,
+        "accuracy": 0.9333
+      }
+    }
+  },
+  "errors": [
+    {
+      "sample_id": 1,
+      "image_path": "D:\\visual-task-factory\\samples\\sample_001.png",
+      "layout_id": 1,
+      "degradation_level": 0,
+      "question": "Which field label appears directly below the Applicant Name field on the form?",
+      "type": "field_location",
+      "severity": "minor",
+      "expected": "Date of Application",
+      "got": "Application Date / आवेदन तिथि:",
+      "norm_expected": "date of application",
+      "norm_got": "application date / आवेदन तिथि:"
+    },
+    {
+      "sample_id": 3,
+      "image_path": "D:\\visual-task-factory\\samples\\sample_003.png",
+      "layout_id": 3,
+      "degradation_level": 2,
+      "question": "Is the applicant signature present on the form?",
+      "type": "signature",
+      "severity": "critical",
+      "expected": "No",
+      "got": "yes",
+      "norm_expected": "no",
+      "norm_got": "yes"
+    },
+    {
+      "sample_id": 10,
+      "image_path": "D:\\visual-task-factory\\samples\\sample_010.png",
+      "layout_id": 1,
+      "degradation_level": 1,
+      "question": "Which field label appears directly below the Applicant Name field on the form?",
+      "type": "field_location",
+      "severity": "minor",
+      "expected": "Date of Application",
+      "got": "Application Date / आवेदन तिथि:",
+      "norm_expected": "date of application",
+      "norm_got": "application date / आवेदन तिथि:"
+    },
+    {
+      "sample_id": 12,
+      "image_path": "D:\\visual-task-factory\\samples\\sample_012.png",
+      "layout_id": 3,
+      "degradation_level": 3,
+      "question": "Which field label appears directly below the Applicant Name field on the form?",
+      "type": "field_location",
+      "severity": "minor",
+      "expected": "Bank Name",
+      "got": "Designated Bank / अधिकृत बैंक",
+      "norm_expected": "bank name",
+      "norm_got": "designated bank / अधिकृत बैंक"
+    },
+    {
+      "sample_id": 23,
+      "image_path": "D:\\visual-task-factory\\samples\\sample_023.png",
+      "layout_id": 2,
+      "degradation_level": 2,
+      "question": "Which field label appears directly below the Applicant Name field on the form?",
+      "type": "field_location",
+      "severity": "minor",
+      "expected": "Bank Name",
+      "got": "Designated Bank / बैंक का नाम",
+      "norm_expected": "bank name",
+      "norm_got": "designated bank / बैंक का नाम"
+    },
+    {
+      "sample_id": 25,
+      "image_path": "D:\\visual-task-factory\\samples\\sample_025.png",
+      "layout_id": 1,
+      "degradation_level": 0,
+      "question": "Which field label appears directly below the Applicant Name field on the form?",
+      "type": "field_location",
+      "severity": "minor",
+      "expected": "Date of Application",
+      "got": "Application Date",
+      "norm_expected": "date of application",
+      "norm_got": "application date"
+    }
+  ]
+}

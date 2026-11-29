@@ -131,6 +131,7 @@ def run_speed_test(
     thinking: Optional[str] = None,
     timeout: int = 60,
 ) -> List[Dict[str, Any]]:
+    """Run one single-question latency probe per Gemini model and print a summary table."""
     api_key = _get_api_key("GEMINI_API_KEY")
     if not api_key:
         raise ValueError("GEMINI_API_KEY is not set in environment.")
@@ -171,6 +172,7 @@ def run_speed_test(
 
 
 def main():
+    """Parse CLI arguments and run the Gemini model speed diagnostic."""
     parser = argparse.ArgumentParser(description="Diagnose Gemini latency across models (1 cheap request each)")
     parser.add_argument(
         "--models",

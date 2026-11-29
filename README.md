@@ -1,196 +1,152 @@
-# Visual Task Factory - Synthetic Benefit Form & Evaluation Pipeline
+# Visual Task Factory
 
-A reusable synthetic data, evaluation, and benchmark validity pipeline that:
-1. Generates bilingual (Hindi + English) benefit and scholarship application form images with HarfBuzz script-shaping.
-2. Degrades them across 4 severity levels (0 to 3) to simulate real mobile phone camera scans.
-3. Produces ground-truth questions and answers derived strictly from code logic (never from an AI model), spanning 9 perceptual and multimodal reasoning tasks.
-4. Evaluates multimodal vision models (Mock, Gemini, OpenAI, Anthropic) against ground truth.
-5. Scores answers with robust domain normalizers, reporting plain accuracy and severity-weighted accuracy (critical errors weighted 3x).
-6. **Day 3 Shortcut & Validity Verification**: Runs blind / no-image questioning against theoretical random baselines to prove visual grounding lift ($\Delta = \text{Accuracy}_{\text{Vision}} - \text{Accuracy}_{\text{Blind}}$).
-7. Generates markdown reports (`results/report.md`) and high-resolution grouped bar charts (`results/accuracy_by_degradation.png`).
+Synthetic bilingual (**Hindi + English**) benefit application form benchmark for evaluating multimodal AI models under realistic phone-scan degradations, with **100% code-computed ground truth** and **severity-weighted scoring**.
+
+---
+
+## Overview
+
+If a multimodal assistant misreads one income digit, date, or ticked verification checkbox on a government scholarship or welfare form, an applicant's submission can be rejected. Standard OCR or clean-document benchmarks often hide these failures behind clean PDFs or unweighted scores.
+
+**Visual Task Factory** addresses this through an end-to-end deterministic pipeline:
+1. **Generate** seeded fictional bilingual (Hindi + English) application forms across **3 distinct form layouts** with seed-shuffled field ordering and exact bounding boxes (`generator/`).
+2. **Degrade** images across **4 reproducible phone-scan levels** (`Level 0` clean through `Level 3` low light, paper fold crease, sensor noise, and heavy JPEG compression).
+3. **Compute** **9 question types** and exact ground-truth answers purely in Python code from form data and bounding-box geometry (never using an AI to generate ground truth).
+4. **Evaluate & Validate** vision models (`--batch`, `--thinking minimal`), run a **blind no-image shortcut check**, run **ground-truth mutation checks**, and produce markdown + chart reports (`evaluate/`).
+
+---
+
+## Quick Start
+
+### 1. Run with Docker
+
+> **Docker Status:** Docker: tested via GitHub Actions workflow on Linux (`.github/workflows/docker.yml`), not tested on local Docker Desktop.
+
+Build the image:
+```bash
+docker build -t visual-task-factory .
+```
+
+Run the default offline demo pipeline (`12` forms, mock provider) and write outputs to `./out`:
+```powershell
+# Windows (PowerShell / CMD)
+docker run --rm -v "%cd%\out:/app/out" visual-task-factory
+```
+```bash
+# Linux / macOS
+docker run --rm -v "$(pwd)/out:/app/out" visual-task-factory
+```
+
+Run with a real Gemini API key passed **only** as an environment variable (never stored inside images or files):
+```bash
+docker run --rm -e GEMINI_API_KEY="YOUR_KEY" -v "$(pwd)/out:/app/out" visual-task-factory \
+  python main.py --n 12 --evaluate --provider gemini --model gemini-3.5-flash-lite
+```
+
+### 2. Run Locally (Without Docker)
+
+Requires Python 3.10+.
+```bash
+python -m venv venv
+# Windows:
+venv\Scripts\activate
+# Linux / macOS:
+source venv/bin/activate
+
+pip install -r requirements.txt
+python main.py --n 12 --evaluate --provider mock
+```
+
+---
+
+## All CLI Commands
+
+| Task | Command |
+| :--- | :--- |
+| **Generate forms + run mock evaluation + report** | `python main.py --n 12 --evaluate --provider mock` |
+| **Scale generation to 500+ forms** | `python main.py --n 500 --out samples` |
+| **Generate + evaluate + blind shortcut check** | `python main.py --n 12 --evaluate --shortcut-check --provider mock` |
+| **Diagnose Gemini single-request latency** | `python evaluate/speed_test.py --thinking minimal` |
+| **Run batched Gemini evaluation** (`9` Qs/image in 1 call) | `python evaluate/run_models.py --provider gemini --model gemini-3.5-flash-lite --samples samples.json --limit 60 --batch --thinking minimal --delay 2 --out results` |
+| **Score raw model responses** | `python evaluate/score.py --raw results/gemini_gemini-3.5-flash-lite_raw.json` |
+| **Run blind (no-image) shortcut check** | `python evaluate/shortcut_check.py --provider gemini --model gemini-3.5-flash-lite --samples samples.json --limit 60 --batch --thinking minimal --out results` |
+| **Run scorer mutation check** | `python evaluate/mutation_check.py --samples samples.json --out results` |
+| **Regenerate `report.md` and chart** | `python evaluate/report.py --out results` |
+| **Run unit & normalizer tests** | `python test_normalizers.py` |
+
+> Batch mode (`--batch --thinking minimal`) caches per image (`provider + model + image + "batch"`) only on valid parsed responses and stops cleanly on HTTP `429` so interrupted runs can resume with zero duplicate API calls.
+
+---
+
+## Real Results Summary
+
+> **REAL DATA: `gemini-3.5-flash-lite`, batched mode (all 9 questions of a form in one request), `--thinking minimal`, 60 forms, 540 questions**
+
+| Metric | Value | Notes |
+| :--- | :---: | :--- |
+| **Plain Accuracy** | **98.89%** (`534 / 540`) | `6` total errors across `60` forms |
+| **Weighted Accuracy** | **99.42%** | `WeightedAccuracy = 1 - sum(w_i * e_i) / sum(w_i)` (`3x` critical, `1x` minor) |
+| **Critical Accuracy (`3x`)** | **99.76%** (`419 / 420`) | `1` critical error (`signature` false positive on `sample_003.png`) |
+| **Minor Accuracy (`1x`)** | **95.83%** (`115 / 120`) | `5` minor errors (all `field_location` label variants) |
+| **Level 0 (Clean) vs Level 3 (Heavy Scan)** | **98.52%** vs **99.26%** (plain) | Weighted: **99.42%** vs **99.71%** (`133/135` vs `134/135`) |
+| **Strongest Question Types** | **100.00%** (`60/60`) | `checkbox`, `income`, `category`, `date`, `consistency`, `income_band`, `checkbox_count` |
+| **Weakest Question Type** | **91.67%** (`55/60`) | `field_location` (`Application Date` vs `Date of Application`, `Designated Bank` vs `Bank Name`) |
+| **Blind / No-Image Shortcut Check** | **VALID** (`60/60` forms) | `14.4%` blind vs `98.9%` vision (**+84.5%** visual lift, `0` types flagged) |
+| **Mutation Check (`samples.json`, 120 forms)** | **Passed** (`100%` caught) | `4` critical mutations `-13.04 pp` weighted drop vs `-4.35 pp` minor drop |
+
+### Model Provider Status
+
+- **Gemini (`gemini-3.5-flash-lite`)**: **Tested (Real)** on `60` forms (`540` questions), batched mode.
+- **OpenAI & Anthropic**: **Supported (Not Evaluated)** — provider integrations exist in `evaluate/models.py`, not run in this evaluation.
+- **Mock (`mock-multimodal-v1`)**: **Offline Testing Only** — stored separately (`results/mock_report.md`, `results/mock_mock-multimodal-v1_*`) and never mixed into real result tables.
 
 ---
 
 ## Folder Structure
 
 ```text
-D:\visual-task-factory\
-├── assets\
-│   └── fonts\
-│       ├── NotoSansDevanagari-VF.ttf     (OFL License: Devanagari + Latin)
-│       ├── NotoSansDevanagari-Bold.ttf   (OFL License)
-│       ├── NotoSansDevanagari-Regular.ttf(OFL License)
-│       ├── NotoSans-Bold.ttf             (OFL License)
-│       ├── NotoSans-Regular.ttf          (OFL License)
-│       └── OFL.txt                       (Open Font License text)
-├── generator\
-│   ├── __init__.py
-│   ├── data.py         (Fictional applicant & banking data; ~40% differing account holder)
-│   ├── degrade.py      (4-level phone scan degradation module)
-│   ├── questions.py    (9 QA types derived deterministically from data dict)
-│   └── render.py       (Pillow + FreeType/HarfBuzz bilingual form renderer; 3 layouts)
-├── evaluate\
-│   ├── __init__.py
-│   ├── models.py       (Common model interface: mock, gemini, openai, anthropic; no-image support)
-│   ├── run_models.py   (Evaluation runner with caching & retry backoff)
-│   ├── score.py        (Normalizers for 9 QA types, plain & severity-weighted scoring)
-│   ├── shortcut_check.py (Blind no-image run, random baselines, visual lift validity table)
-│   └── report.py       (Markdown report & 9-type Matplotlib degradation chart)
-├── samples\            (Generated document images, bbox JSONs, and manifest)
-├── results\            (Evaluation raw outputs, cache, scores, validity JSON, report, chart)
-├── test_normalizers.py (Unit test suite for normalizers, order permutations, and weighted math)
-├── main.py             (CLI entry point for generation, evaluation & shortcut checks)
-├── requirements.txt    (Pinned dependencies: Pillow, numpy, uharfbuzz, freetype-py, matplotlib)
-├── samples.json        (Master manifest: 120 samples, 1,080 questions)
-├── .gitignore          (Excludes venv/, results/cache/, .env, __pycache__/)
-└── README.md
+visual-task-factory/
+├── main.py                              # End-to-end CLI entrypoint
+├── requirements.txt                     # Pinned Python dependencies
+├── Dockerfile                           # python:3.11-slim container definition
+├── .dockerignore
+├── .github/workflows/docker.yml         # Linux Docker CI check on push to main
+├── TECHNICAL_EXPLANATION.md             # Architecture, validity, and design decisions
+├── test_normalizers.py                  # Unit tests (normalizers, scorer, batch, mutation)
+├── samples.json                         # Generated 120-sample metadata manifest
+├── assets/
+│   └── fonts/                           # Bundled Noto Sans & Noto Sans Devanagari (OFL.txt)
+├── generator/
+│   ├── data.py                          # Seeded fictional applicant data & field ordering
+│   ├── render.py                        # 3 bilingual form layouts via HarfBuzz/FreeType + Pillow
+│   ├── degrade.py                       # 4 levels of synthetic phone-scan degradation
+│   └── questions.py                     # 9 deterministic code-computed QA pairs per form
+├── evaluate/
+│   ├── models.py                        # Unified provider API (Gemini, OpenAI, Anthropic, Mock)
+│   ├── run_models.py                    # Single & batched runner with caching and 429 handling
+│   ├── score.py                         # Answer normalizers and severity-weighted scorer
+│   ├── shortcut_check.py                # Blind (no-image) shortcut & language-prior check
+│   ├── mutation_check.py                # Scorer sensitivity & ground-truth mutation verification
+│   ├── speed_test.py                    # Per-model Gemini single-request latency probe
+│   └── report.py                        # Generates results/report.md and degradation chart
+└── results/
+    ├── report.md                        # Real Gemini evaluation report
+    ├── accuracy_by_degradation.png      # Real degradation & breakdown chart
+    ├── mutation_check.md                # Ground-truth mutation verification report
+    ├── shortcut_validity.json           # Real 60-form blind shortcut check metrics
+    ├── gemini_gemini-3.5-flash-lite_raw.json
+    ├── gemini_gemini-3.5-flash-lite_meta.json
+    ├── gemini_gemini-3.5-flash-lite_scores.json
+    ├── mock_report.md                   # Isolated mock baseline report
+    ├── mock_mock-multimodal-v1_raw.json
+    └── mock_mock-multimodal-v1_scores.json
 ```
 
 ---
 
-## Requirements & Setup (Windows)
+## Limitations & Declared AI Tools
 
-### Prerequisites
-- Python 3.10+ (tested on Python 3.11 64-bit)
-- Windows PowerShell
-
-### 1. Create and Activate Virtual Environment
-```powershell
-cd D:\visual-task-factory
-python -m venv venv
-.\venv\Scripts\Activate.ps1
-```
-
-### 2. Install Dependencies
-```powershell
-pip install -r requirements.txt
-```
-
-### 3. Run Unit Tests
-```powershell
-python test_normalizers.py
-```
-
----
-
-## Full Command Sequence
-
-### Step 1: Generate Synthetic Document Dataset
-Generate 120 synthetic samples (cycles through all 3 layouts and 4 degradation levels, creating 1,080 questions):
-
-```powershell
-python main.py --n 120 --out samples
-```
-
-### Step 2: Run Multimodal Model Evaluation
-Run the mock provider (or real providers if API keys are configured):
-
-```powershell
-# Offline Mock Evaluation (80% accuracy baseline)
-python evaluate/run_models.py --provider mock --samples samples.json --out results
-
-# Real Multimodal Providers (e.g. Gemini, OpenAI, Anthropic):
-# Set environment key (e.g. $env:GEMINI_API_KEY="your-key")
-# Single-question mode (9 calls per form):
-# python evaluate/run_models.py --provider gemini --model gemini-3.5-flash --samples samples.json --limit 10 --out results
-
-# Batched mode (recommended for free-tier quota — 1 request per form returning JSON):
-python evaluate/run_models.py --provider gemini --model gemini-3.5-flash --samples samples.json --limit 10 --batch --delay 8 --out results
-```
-
-### Step 3: Score Model Outputs
-Normalize answers and compute plain and severity-weighted accuracy:
-
-```powershell
-python evaluate/score.py --raw results/mock_mock-multimodal-v1_raw.json
-```
-
-### Step 4: Run Benchmark Shortcut & Validity Check
-Evaluate language priors and visual necessity using blind / no-image querying:
-
-```powershell
-python evaluate/shortcut_check.py --provider mock --samples samples.json --out results
-```
-
-### Step 5: Generate Reports & Accuracy Charts
-Generate the markdown report and visualization chart:
-
-```powershell
-python evaluate/report.py --out results
-```
-
-### All-in-One Pipeline Command:
-Run generation (120 samples), evaluation, shortcut verification, scoring, and reporting in one command:
-
-```powershell
-python main.py --n 120 --evaluate --shortcut-check --provider mock
-```
-
----
-
-## Run with Docker
-
-> Docker: tested on GitHub Actions (Linux) via `.github/workflows/docker.yml` (not tested on local Docker Desktop).
-
-Build the container image from the repository root (`D:\visual-task-factory`):
-
-```powershell
-docker build -t visual-task-factory .
-```
-
-Run the full default pipeline (`--n 12 --evaluate --provider mock`) and save generated forms, scores, charts, and `report.md` into `out\` on your host:
-
-```powershell
-mkdir out
-docker run --rm -v "%cd%\out:/app/out" visual-task-factory
-```
-
-### Run with a Real API Key (Environment Variable Only)
-Pass your key at runtime via `-e GEMINI_API_KEY` (never write keys into `Dockerfile`, `.env` inside the image, or source files):
-
-```powershell
-# PowerShell: set key in current session only, then forward it into the container
-$env:GEMINI_API_KEY = "<your-api-key>"
-docker run --rm -e GEMINI_API_KEY -v "%cd%\out:/app/out" visual-task-factory python main.py --n 12 --evaluate --provider gemini --model gemini-3.5-flash
-```
-
----
-
-## Question Types & Visual Reasoning Tasks
-
-The benchmark evaluates 9 distinct question types across two difficulty tiers:
-
-| Question Type | Tier / Severity | Task Description | Format Expectation |
-| :--- | :---: | :--- | :--- |
-| **checkbox** | Critical (3x) | Identify which document verification box is ticked | English label text or `None` |
-| **income** | Critical (3x) | Extract numeric annual income | Digits only (e.g. `180000`) |
-| **signature** | Critical (3x) | Detect presence of handwriting in signature box | `yes` or `no` |
-| **category** | Minor (1x) | Classify social category | `General`, `OBC`, `SC`, `ST` |
-| **date** | Critical (3x) | Extract application submission date | `YYYY-MM-DD` |
-| **consistency** | Critical (3x) | Cross-field reasoning: does applicant name match bank account holder name? | `yes` or `no` |
-| **income_band** | Critical (3x) | Multimodal bracket calculation based on stated income | `Below 1 Lakh`, `1 to 2.5 Lakh`, `Above 2.5 Lakh` |
-| **checkbox_count** | Critical (3x) | Count total number of ticked boxes across document | Single digit (`0`, `1`, `2`, `3`, `4`) |
-| **field_location** | Minor (1x) | Spatial perception: location of applicant signature box | `bottom-left`, `bottom-center`, `bottom-right` |
-
----
-
-## Benchmark Validity & Shortcut Verification
-
-A reliable multimodal benchmark must prove that models cannot cheat or exploit language priors without viewing the document. `evaluate/shortcut_check.py` establishes:
-
-1. **Theoretical Random Baseline**: Mathematical chance baseline per question type (e.g. 50% for binary questions, 25% for 4 categories, 6.25% for checkbox subsets).
-2. **Blind (No-Image) Run**: Sends the identical question and format instructions to the model with `no_image=True` and `image_path=None`.
-3. **Visual Lift ($\Delta$)**:
-   $$\Delta = \text{Accuracy}_{\text{Vision}} - \text{Accuracy}_{\text{Blind}}$$
-4. **Validity Classification**:
-   - $\Delta \ge 25\%$: **`VALID`** (Visual input is strictly necessary to answer).
-   - $10\% \le \Delta < 25\%$: **`MODERATE`** (Minor language prior present).
-   - $\Delta < 10\%$: **`SHORTCUT RISKY`** (Language prior dominant; task does not test vision).
-
----
-
-## Security & API Key Guidelines
-- API keys are read from environment variables (`GEMINI_API_KEY`, `OPENAI_API_KEY`, `ANTHROPIC_API_KEY`) or Windows user registry.
-- API keys are **never** logged, printed, or saved into git repositories.
-- `evaluate/models.py` transmits the key via HTTP headers (`x-goog-api-key`) rather than URL query parameters to avoid URL leakage in error traces.
-- `.gitignore` automatically excludes `venv/`, `results/cache/`, `.env`, and `__pycache__/`.
+- **Small sample size & single model:** Real evaluation covers **60 forms (540 questions)** on **one model (`gemini-3.5-flash-lite`)**; with `15` forms per degradation level, single-question variance strongly shifts level percentages. Re-running generation with `--n 500` scales dataset size immediately when API quota permits.
+- **Synthetic scans:** Images model phone-capture artifacts programmatically (`blur`, `rotation`, `shadow`, `fold line`, `JPEG compression`, `noise`) rather than physical camera captures; real smartphone scans should be added as an external validation set before production deployment.
+- **Bilingual label ambiguity in `field_location`:** All 5 minor `field_location` misses reflected real alternate bilingual labels printed in specific layouts (`Date of Application` vs `Application Date`, `Bank Name` vs `Designated Bank`).
+- **Declared AI tools:** Code generation and refactoring assistance used Google **Antigravity** and **Gemini**; all benchmark ground truth is deterministic Python code (no LLM-generated labels).

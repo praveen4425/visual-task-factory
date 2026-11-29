@@ -7,7 +7,6 @@ and saves raw outputs to results/<provider>_<model>_raw.json.
 import argparse
 import hashlib
 import json
-import os
 from pathlib import Path
 import ssl
 import sys
@@ -450,6 +449,7 @@ def run_evaluation(
 
 
 def main():
+    """Parse CLI arguments and run multimodal model evaluation on form samples."""
     parser = argparse.ArgumentParser(description="Run Multimodal AI Models on Synthetic Form Samples")
     parser.add_argument("--provider", type=str, default="mock", choices=["mock", "gemini", "openai", "anthropic"], help="Model provider (default: mock)")
     parser.add_argument("--model", type=str, default=None, help="Model name (e.g. gemini-3.5-flash, gpt-4o-mini)")

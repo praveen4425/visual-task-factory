@@ -564,7 +564,7 @@ def test_batch_mode():
         blind_prov = BlindBatchFake()
         with patch("evaluate.shortcut_check.get_provider", return_value=blind_prov), \
              patch("evaluate.shortcut_check.time.sleep"):
-            blind_res = run_blind_evaluation(
+            blind_res, cov, req = run_blind_evaluation(
                 provider_name="gemini",
                 model_name="gemini-blind-batch",
                 samples_path=str(samples_file),
@@ -573,7 +573,7 @@ def test_batch_mode():
                 batch=True,
                 delay=0.0,
             )
-        assert blind_prov.calls == 1 and len(blind_res) == 3
+        assert blind_prov.calls == 1 and len(blind_res) == 3 and cov == 1 and req == 1
         print("  [PASS] shortcut_check blind batch mode sends no_image=True and expands answers")
 
         # 7e. Report displays "batched: all questions of a form in one request" for real batched results
@@ -582,6 +582,35 @@ def test_batch_mode():
         rep_txt = report_file.read_text(encoding="utf-8")
         assert "batched: all questions of a form in one request" in rep_txt
         print("  [PASS] report.md includes 'batched: all questions of a form in one request' for real batched run")
+
+        # 7g. Mutation check verifies perfect=100%, every mutation caught, critical drops > minor drop
+        from evaluate.mutation_check import run_mutation_checks
+        mut_samples_file = tmp_path / "mut_samples.json"
+        mut_samples_file.write_text(
+            json.dumps(
+                [
+                    {
+                        "id": 1,
+                        "seed": 1000,
+                        "layout_id": 1,
+                        "degradation_level": 0,
+                        "image_path": str(img1),
+                        "questions": [
+                            {"type": "income", "question": "Annual income?", "answer": "180000", "severity": "critical"},
+                            {"type": "signature", "question": "Signature present?", "answer": "Yes", "severity": "critical"},
+                            {"type": "date", "question": "Application date?", "answer": "2026-08-14", "severity": "critical"},
+                            {"type": "checkbox", "question": "Ticked checkboxes?", "answer": "Bonafide Student Certificate", "severity": "critical"},
+                            {"type": "category", "question": "Category?", "answer": "OBC", "severity": "minor"},
+                        ],
+                    }
+                ]
+            ),
+            encoding="utf-8",
+        )
+        mut_res, mut_md = run_mutation_checks(samples_path=str(mut_samples_file), out_dir=str(out_dir))
+        assert mut_md.exists() and mut_res[0]["plain_accuracy"] == 1.0 and mut_res[0]["weighted_accuracy"] == 1.0
+        assert all(r["caught"] == 1 for r in mut_res[1:])
+        print("  [PASS] mutation_check catches all mutations and weights critical > minor")
 
         # 7f. Batch timeout is 240s while single timeout remains 90s; elapsed seconds printed & timeout not cached
         import io
