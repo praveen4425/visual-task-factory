@@ -123,6 +123,7 @@ def run_evaluation(
     initial_delay: float = 0.5,
     delay: float = 2.0,
     batch: bool = False,
+    thinking: Optional[str] = "minimal",
 ) -> Path:
     """
     Run evaluation on samples with caching, retries, and rate limiting.
@@ -156,7 +157,7 @@ def run_evaluation(
     # Initialize provider
     actual_model = model_name or DEFAULT_MODELS.get(provider_name.lower(), "default-model")
     try:
-        provider = get_provider(provider_name, actual_model)
+        provider = get_provider(provider_name, actual_model, thinking=thinking)
     except ValueError as val_err:
         print(f"\n[SKIP] Provider '{provider_name}' skipped: {val_err}\n")
         return Path()
@@ -457,6 +458,7 @@ def main():
     parser.add_argument("--out", type=str, default="results", help="Directory to save output files and cache")
     parser.add_argument("--delay", type=float, default=2.0, help="Delay in seconds between real API calls (default: 2.0)")
     parser.add_argument("--batch", action="store_true", help="Send all questions for an image in a single JSON request")
+    parser.add_argument("--thinking", type=str, default="minimal", choices=["minimal", "default"], help="Gemini thinking mode (default: minimal)")
     args = parser.parse_args()
 
     run_evaluation(
@@ -467,6 +469,7 @@ def main():
         out_dir=args.out,
         delay=args.delay,
         batch=args.batch,
+        thinking=args.thinking,
     )
 
 

@@ -367,8 +367,9 @@ class MockModelProvider(BaseModelProvider):
 class GeminiModelProvider(BaseModelProvider):
     """Google Gemini API Provider."""
 
-    def __init__(self, model_name: str = "gemini-3.5-flash"):
+    def __init__(self, model_name: str = "gemini-3.5-flash", thinking: Optional[str] = "minimal"):
         super().__init__(model_name)
+        self.thinking = thinking
         self.api_key = _get_api_key("GEMINI_API_KEY")
         if not self.api_key:
             raise ValueError(
@@ -425,6 +426,16 @@ class GeminiModelProvider(BaseModelProvider):
                 }
             })
 
+        gen_cfg: Dict[str, Any] = {
+            "temperature": 0.0,
+            "maxOutputTokens": max_tokens,
+        }
+        if self.thinking and self.thinking.lower() == "minimal":
+            if "gemini-2.5" in self.model_name.lower():
+                gen_cfg["thinkingConfig"] = {"thinkingBudget": 0}
+            else:
+                gen_cfg["thinkingConfig"] = {"thinkingLevel": "minimal"}
+
         url = f"https://generativelanguage.googleapis.com/v1beta/models/{self.model_name}:generateContent"
         payload = {
             "contents": [
@@ -433,11 +444,7 @@ class GeminiModelProvider(BaseModelProvider):
                     "parts": parts,
                 }
             ],
-            "generationConfig": {
-                "temperature": 0.0,
-                "maxOutputTokens": max_tokens,
-                "thinkingConfig": {"thinkingBudget": 0},
-            },
+            "generationConfig": gen_cfg,
         }
 
         try:
@@ -502,7 +509,7 @@ class GeminiModelProvider(BaseModelProvider):
     ) -> str:
         system_prompt, user_prompt = build_batch_prompt(questions)
         return self._send_prompt(
-            image_path, system_prompt, user_prompt, no_image=no_image, max_tokens=512, timeout=BATCH_READ_TIMEOUT
+            image_path, system_prompt, user_prompt, no_image=no_image, max_tokens=1024, timeout=BATCH_READ_TIMEOUT
         )
 
 
@@ -584,7 +591,7 @@ class OpenAIModelProvider(BaseModelProvider):
     ) -> str:
         system_prompt, user_prompt = build_batch_prompt(questions)
         return self._send_prompt(
-            image_path, system_prompt, user_prompt, no_image=no_image, max_tokens=512, timeout=BATCH_READ_TIMEOUT
+            image_path, system_prompt, user_prompt, no_image=no_image, max_tokens=1024, timeout=BATCH_READ_TIMEOUT
         )
 
 
@@ -670,11 +677,15 @@ class AnthropicModelProvider(BaseModelProvider):
     ) -> str:
         system_prompt, user_prompt = build_batch_prompt(questions)
         return self._send_prompt(
-            image_path, system_prompt, user_prompt, no_image=no_image, max_tokens=512, timeout=BATCH_READ_TIMEOUT
+            image_path, system_prompt, user_prompt, no_image=no_image, max_tokens=1024, timeout=BATCH_READ_TIMEOUT
         )
 
 
-def get_provider(provider_name: str, model_name: Optional[str] = None) -> BaseModelProvider:
+def get_provider(
+    provider_name: str,
+    model_name: Optional[str] = None,
+    thinking: Optional[str] = "minimal",
+) -> BaseModelProvider:
     """Factory to retrieve a configured model provider instance."""
     name = provider_name.strip().lower()
     selected_model = model_name or DEFAULT_MODELS.get(name, "default-model")
@@ -682,7 +693,7 @@ def get_provider(provider_name: str, model_name: Optional[str] = None) -> BaseMo
     if name == "mock":
         return MockModelProvider(model_name=selected_model)
     elif name == "gemini":
-        return GeminiModelProvider(model_name=selected_model)
+        return GeminiModelProvider(model_name=selected_model, thinking=thinking)
     elif name == "openai":
         return OpenAIModelProvider(model_name=selected_model)
     elif name == "anthropic":
