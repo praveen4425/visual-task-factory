@@ -1,0 +1,7 @@
+{
+  "provider": "gemini",
+  "model": "gemini-3.5-flash",
+  "batched": true,
+  "completed_images": 0,
+  "stopped_on_429": true
+}
